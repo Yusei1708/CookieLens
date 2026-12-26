@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CookieLens</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand-group">
+        <img class="brand-icon" src="icons/icon48.png" width="24" height="24" alt="CookieLens">
+        <div class="brand-text">
+          <div class="brand-row">
+            <h1 class="brand-title">CookieLens</h1>
+            <span id="incognito-badge" class="badge badge-incognito hidden">Ẩn danh</span>
+          </div>
+          <p id="active-origin" class="active-origin" title="">Đang kiểm tra tab hiện tại...</p>
+        </div>
+      </div>
+      <button id="btn-refresh" class="icon-btn" type="button" title="Làm mới danh sách cookie" aria-label="Làm mới danh sách cookie">↻</button>
+    </header>
+
+    <main class="app-main">
+      <!-- State: Loading -->
+      <section id="panel-loading" class="state-panel">
+        <p class="state-title">Đang đọc thông tin tab...</p>
+        <p class="state-desc">Tất cả thao tác được xử lý cục bộ trên trình duyệt của bạn.</p>
+      </section>
+
+      <!-- State: Unsupported / restricted page -->
+      <section id="panel-unsupported" class="state-panel hidden">
+        <div class="state-icon state-icon-muted" aria-hidden="true">!</div>
+        <h2 class="state-title">Trang này không hỗ trợ đọc cookie</h2>
+        <p id="unsupported-reason" class="state-desc">Trình duyệt hạn chế tiện ích truy cập trang nội bộ.</p>
+        <p class="state-hint">Hãy mở một trang web HTTP hoặc HTTPS thông thường rồi mở lại CookieLens.</p>
+      </section>
+
+      <!-- State: Permission required -->
+      <section id="panel-permission" class="state-panel hidden">
+        <div class="state-icon state-icon-primary" aria-hidden="true">🔒</div>
+        <h2 class="state-title">Cần cấp quyền cho trang này</h2>
+        <p class="state-desc">
+          CookieLens không xin sẵn quyền trên mọi website. Bạn chỉ cần cấp quyền đọc và quản lý cookie cho đúng tên miền hiện tại:
+        </p>
+        <div id="permission-origin-box" class="origin-pill-lg"></div>
+        <button id="btn-request-permission" class="btn btn-primary btn-block" type="button">
+          Cho phép đọc cookie trang này
+        </button>
+        <p id="permission-status" class="inline-status hidden" role="status"></p>
+      </section>
+
+      <!-- State: Main 3-tab workspace -->
+      <section id="panel-main" class="workspace hidden">
+        <nav class="tab-bar" role="tablist" aria-label="Chức năng CookieLens">
+          <button
+            id="tab-btn-overview"
+            class="tab-btn active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="tab-overview"
+            data-tab="overview"
+          >
+            <span>Tổng quan</span>
+            <span id="tab-count-total" class="tab-counter">0</span>
+          </button>
+          <button
+            id="tab-btn-diff"
+            class="tab-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-diff"
+            data-tab="diff"
+          >
+            <span>So sánh</span>
+            <span id="snapshot-dot" class="tab-dot hidden" title="Đã có snapshot"></span>
+          </button>
+          <button
+            id="tab-btn-tools"
+            class="tab-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-tools"
+            data-tab="tools"
+          >
+            <span>Công cụ</span>
+          </button>
+        </nav>
+
+        <!-- Tab 1: Overview -->
+        <div id="tab-overview" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-overview">
+          <div id="security-summary" class="summary-strip" aria-label="Tóm tắt bảo mật cookie">
+            <div class="summary-score">
+              <span id="summary-avg-score" class="score-value">--</span>
+              <span class="score-label">Điểm TB</span>
+            </div>
+            <div class="summary-chips">
+              <span class="sec-chip sec-chip-ok">Ổn: <strong id="summary-ok">0</strong></span>
+              <span class="sec-chip sec-chip-warn">Lưu ý: <strong id="summary-warn">0</strong></span>
+              <span class="sec-chip sec-chip-critical">Thiếu cờ: <strong id="summary-critical">0</strong></span>
+            </div>
+          </div>
+
+          <div class="search-row">
+            <input
+              id="search-input"
+              class="text-input"
+              type="search"
+              placeholder="Tìm theo tên hoặc giá trị cookie..."
+              aria-label="Tìm theo tên hoặc giá trị cookie"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <button id="btn-clear-search" class="btn btn-ghost btn-sm hidden" type="button">Xóa</button>
+          </div>
+
+          <div id="filter-pills" class="filter-pills" role="group" aria-label="Lọc theo nhóm cookie"></div>
+
+          <div id="cookie-list" class="cookie-list" aria-live="polite"></div>
+        </div>
+
+        <!-- Tab 2: Cookie Diff -->
+        <div id="tab-diff" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-diff">
+          <div class="card diff-status-card">
+            <div class="card-title-row">
+              <h2 class="section-title">Snapshot tạm thời</h2>
+              <span class="badge badge-neutral">Chỉ trong phiên</span>
+            </div>
+            <p id="snapshot-status-text" class="muted-text">Chưa có snapshot cho trang này.</p>
+            <p class="tiny-note">Snapshot lưu trong <code>chrome.storage.session</code> và tự xóa khi đóng trình duyệt.</p>
+            <div class="button-row wrap-row">
+              <button id="btn-capture-snapshot" class="btn btn-primary btn-sm" type="button">
+                Chụp trạng thái hiện tại
+              </button>
+              <button id="btn-compare-snapshot" class="btn btn-secondary btn-sm" type="button" disabled>
+                So sánh với hiện tại
+              </button>
+              <button id="btn-clear-snapshot" class="btn btn-ghost btn-sm" type="button" disabled>
+                Xóa snapshot
+              </button>
+            </div>
+          </div>
+
+          <div id="diff-results" class="diff-results"></div>
+        </div>
+
+        <!-- Tab 3: Tools -->
+        <div id="tab-tools" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-tools">
+          <div class="card">
+            <h2 class="section-title">Dọn nhanh theo nhóm</h2>
+            <p class="muted-text">
+              Xóa nhanh các nhóm không cần thiết trên trang hiện tại. Luôn có bước xác nhận trước khi xóa.
+            </p>
+            <button id="btn-clean-tracking" class="btn btn-warning btn-block cleanup-primary" type="button">
+              <span class="cleanup-main">Xóa toàn bộ cookie Theo dõi (<span id="count-clean-tracking">0</span>)</span>
+              <span class="cleanup-sub">Giữ nguyên nhóm Phiên đăng nhập</span>
+            </button>
+            <div class="cleanup-grid">
+              <button id="btn-clean-preferences" class="btn btn-secondary btn-sm" type="button">
+                Xóa Tùy chọn (<span id="count-clean-preferences">0</span>)
+              </button>
+              <button id="btn-clean-other" class="btn btn-secondary btn-sm" type="button">
+                Xóa Khác (<span id="count-clean-other">0</span>)
+              </button>
+              <button id="btn-clean-session" class="btn btn-danger-outline btn-sm cleanup-full" type="button">
+                Xóa Phiên đăng nhập (<span id="count-clean-session">0</span>) — có thể làm đăng xuất
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="section-title">Sao lưu &amp; Khôi phục JSON cục bộ</h2>
+            <div class="warning-banner" role="alert">
+              <strong>Cảnh báo bảo mật:</strong> Tệp JSON có thể chứa cookie phiên đăng nhập. Tuyệt đối không chia sẻ tệp này cho người khác vì nguy cơ bị lộ phiên / chiếm đoạt tài khoản.
+            </div>
+
+            <div class="tool-subsection">
+              <h3 class="subsection-title">Xuất cookie ra máy</h3>
+              <label class="field-label" for="export-password">Mật khẩu mã hóa (tùy chọn — AES-GCM + PBKDF2)</label>
+              <div class="password-row">
+                <input
+                  id="export-password"
+                  class="text-input"
+                  type="password"
+                  placeholder="Để trống nếu xuất JSON thường"
+                  autocomplete="new-password"
+                >
+                <button id="btn-toggle-export-pw" class="btn btn-ghost btn-sm" type="button" aria-label="Hiện hoặc ẩn mật khẩu xuất">Hiện</button>
+              </div>
+              <button id="btn-export-json" class="btn btn-primary btn-sm btn-block" type="button">
+                Xuất JSON cục bộ
+              </button>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="tool-subsection">
+              <h3 class="subsection-title">Nhập &amp; Khôi phục từ JSON</h3>
+              <label class="field-label" for="import-file">Chọn tệp sao lưu (.json)</label>
+              <input id="import-file" class="file-input" type="file" accept=".json,application/json">
+              <p id="import-file-info" class="tiny-note hidden"></p>
+
+              <div id="import-password-wrap" class="hidden">
+                <label class="field-label" for="import-password">Mật khẩu giải mã tệp</label>
+                <div class="password-row">
+                  <input
+                    id="import-password"
+                    class="text-input"
+                    type="password"
+                    placeholder="Nhập mật khẩu đã dùng khi xuất"
+                    autocomplete="current-password"
+                  >
+                  <button id="btn-toggle-import-pw" class="btn btn-ghost btn-sm" type="button" aria-label="Hiện hoặc ẩn mật khẩu nhập">Hiện</button>
+                </div>
+              </div>
+
+              <button id="btn-import-json" class="btn btn-secondary btn-sm btn-block" type="button" disabled>
+                Nhập &amp; Khôi phục cookie
+              </button>
+              <p id="import-result" class="inline-status hidden" role="status"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      Chỉ đọc và xử lý cục bộ trên trình duyệt — không gửi dữ liệu ra ngoài.
+    </footer>
+  </div>
+
+  <!-- Accessible in-popup confirmation modal (avoids window.confirm closing popup) -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <div class="modal-card">
+      <h2 id="confirm-title" class="modal-title">Xác nhận thao tác</h2>
+      <p id="confirm-message" class="modal-message"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="btn btn-ghost btn-sm" type="button">Hủy</button>
+        <button id="confirm-ok" class="btn btn-danger btn-sm" type="button">Xác nhận xóa</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast feedback -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
