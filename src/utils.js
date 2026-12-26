@@ -252,3 +252,97 @@ export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
+
+function sanitizeNetscapeField(value) {
+  return String(value ?? "").replace(/[\r\n\t]+/g, " ");
+}
+
+/**
+ * Formats a single cookie as `name=value`.
+ *
+ * @param {{ name?: string, value?: string }} cookie
+ * @returns {string}
+ */
+export function formatCookiePair(cookie) {
+  return `${String(cookie?.name ?? "")}=${String(cookie?.value ?? "")}`;
+}
+
+/**
+ * Formats a list of cookies as an HTTP Cookie request header value (`a=1; b=2`).
+ *
+ * @param {Array<{ name?: string, value?: string }>} cookies
+ * @returns {string}
+ */
+export function formatCookiesAsHeader(cookies) {
+  if (!Array.isArray(cookies)) return "";
+  return cookies
+    .filter((cookie) => cookie && typeof cookie.name === "string" && cookie.name.length > 0)
+    .map(formatCookiePair)
+    .join("; ");
+}
+
+/**
+ * Formats a list of cookies as clean pretty-printed JSON.
+ *
+ * @param {Array<object>} cookies
+ * @returns {string}
+ */
+export function formatCookiesAsJson(cookies) {
+  const list = Array.isArray(cookies) ? cookies : [];
+  const cleaned = list.map((cookie) => {
+    const isSession = Boolean(cookie?.session || !cookie?.expirationDate);
+    const entry = {
+      name: String(cookie?.name ?? ""),
+      value: String(cookie?.value ?? ""),
+      domain: String(cookie?.domain ?? ""),
+      path: normalizeCookiePath(cookie?.path),
+      secure: Boolean(cookie?.secure),
+      httpOnly: Boolean(cookie?.httpOnly),
+      sameSite: cookie?.sameSite || "unspecified",
+      hostOnly: Boolean(cookie?.hostOnly),
+      session: isSession
+    };
+    if (!isSession && typeof cookie?.expirationDate === "number" && Number.isFinite(cookie.expirationDate)) {
+      entry.expirationDate = cookie.expirationDate;
+    }
+    return entry;
+  });
+  return JSON.stringify(cleaned, null, 2);
+}
+
+/**
+ * Formats a list of cookies in standard 7-column Netscape HTTP Cookie File format.
+ *
+ * @param {Array<object>} cookies
+ * @returns {string}
+ */
+export function formatCookiesAsNetscape(cookies) {
+  const lines = [
+    "# Netscape HTTP Cookie File",
+    "# Generated locally by CookieLens"
+  ];
+  const list = Array.isArray(cookies) ? cookies : [];
+
+  for (const cookie of list) {
+    if (!cookie || typeof cookie.name !== "string" || cookie.name.length === 0) continue;
+    const hostOnly = Boolean(cookie.hostOnly);
+    const rawDomain = sanitizeNetscapeField(cookie.domain);
+    const bareDomain = rawDomain.replace(/^\.+/, "");
+    const domain = hostOnly ? bareDomain : (bareDomain ? `.${bareDomain}` : "");
+    const includeSubdomains = hostOnly ? "FALSE" : "TRUE";
+    const path = sanitizeNetscapeField(normalizeCookiePath(cookie.path));
+    const secure = cookie.secure ? "TRUE" : "FALSE";
+    const isPersistent =
+      !cookie.session &&
+      typeof cookie.expirationDate === "number" &&
+      Number.isFinite(cookie.expirationDate);
+    const expiration = isPersistent ? String(Math.floor(cookie.expirationDate)) : "0";
+    const name = sanitizeNetscapeField(cookie.name);
+    const value = sanitizeNetscapeField(cookie.value);
+
+    lines.push([domain, includeSubdomains, path, secure, expiration, name, value].join("\t"));
+  }
+
+  return lines.join("\n");
+}
+

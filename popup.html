@@ -120,6 +120,15 @@
 
           <div id="filter-pills" class="filter-pills" role="group" aria-label="Lọc theo nhóm cookie"></div>
 
+          <div id="quick-copy-bar" class="quick-copy-bar" role="group" aria-label="Sao chép nhanh cookie đang lọc">
+            <span class="quick-copy-label">Chép nhanh (<span id="quick-copy-count">0</span>):</span>
+            <div class="quick-copy-actions">
+              <button id="btn-quick-copy-header" class="btn btn-secondary btn-xs" type="button" title="Sao chép dạng HTTP Cookie header (a=1; b=2)">Header</button>
+              <button id="btn-quick-copy-json" class="btn btn-secondary btn-xs" type="button" title="Sao chép mảng JSON">JSON</button>
+              <button id="btn-quick-copy-netscape" class="btn btn-secondary btn-xs" type="button" title="Sao chép định dạng Netscape cookies.txt">Netscape</button>
+            </div>
+          </div>
+
           <div id="cookie-list" class="cookie-list" aria-live="polite"></div>
         </div>
 
@@ -150,6 +159,35 @@
 
         <!-- Tab 3: Tools -->
         <div id="tab-tools" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-tools">
+          <div class="card">
+            <div class="card-title-row">
+              <h2 class="section-title">Sao chép cookie</h2>
+              <span id="copy-scope-count" class="badge badge-neutral">0 cookie</span>
+            </div>
+            <div>
+              <label class="field-label" for="copy-scope">Phạm vi sao chép</label>
+              <select id="copy-scope" class="select-input">
+                <option value="all">Toàn bộ trang</option>
+                <option value="session">Chỉ Phiên đăng nhập</option>
+                <option value="no_tracking">Trừ nhóm Theo dõi</option>
+              </select>
+            </div>
+            <div class="copy-format-grid">
+              <button id="btn-copy-header" class="btn btn-primary btn-sm copy-full" type="button">
+                Chép Header (a=1; b=2)
+              </button>
+              <button id="btn-copy-json" class="btn btn-secondary btn-sm" type="button">
+                Chép JSON
+              </button>
+              <button id="btn-copy-netscape" class="btn btn-secondary btn-sm" type="button">
+                Chép Netscape
+              </button>
+            </div>
+            <p class="tiny-note">
+              Lưu ý: Cookie sao chép có thể chứa phiên đăng nhập, tránh dán ở nơi công cộng.
+            </p>
+          </div>
+
           <div class="card">
             <h2 class="section-title">Dọn nhanh theo nhóm</h2>
             <p class="muted-text">

@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import {
   buildCookieUrl,
   buildOriginPattern,
+  formatCookiePair,
+  formatCookiesAsHeader,
+  formatCookiesAsJson,
+  formatCookiesAsNetscape,
   formatExpiration,
   formatSameSite,
   getCookieKey,
@@ -81,3 +85,88 @@ test("formatExpiration and formatSameSite return Vietnamese labels", () => {
   assert.equal(formatSameSite("strict"), "Strict");
   assert.equal(formatSameSite("unspecified"), "Mặc định (Unspecified)");
 });
+
+test("formatCookiePair and formatCookiesAsHeader format cookies accurately", () => {
+  const cookies = [
+    { name: "sid", value: "abc123" },
+    { name: "lang", value: "vi" }
+  ];
+  assert.equal(formatCookiePair(cookies[0]), "sid=abc123");
+  assert.equal(formatCookiesAsHeader(cookies), "sid=abc123; lang=vi");
+  assert.equal(formatCookiesAsHeader([]), "");
+  assert.equal(formatCookiesAsHeader([{ name: "", value: "x" }, { name: "ok", value: "1" }]), "ok=1");
+});
+
+test("formatCookiesAsJson outputs clean normalized cookie objects", () => {
+  const jsonText = formatCookiesAsJson([
+    {
+      name: "sid",
+      value: "s1",
+      domain: "app.example.com",
+      path: "api",
+      secure: true,
+      httpOnly: true,
+      sameSite: "lax",
+      hostOnly: true,
+      session: true,
+      storeId: "0"
+    },
+    {
+      name: "pref",
+      value: "dark",
+      domain: ".example.com",
+      path: "/",
+      secure: false,
+      httpOnly: false,
+      hostOnly: false,
+      session: false,
+      expirationDate: 1900000000.5
+    }
+  ]);
+
+  const parsed = JSON.parse(jsonText);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].path, "/api");
+  assert.equal("storeId" in parsed[0], false);
+  assert.equal("expirationDate" in parsed[0], false);
+  assert.equal(parsed[1].sameSite, "unspecified");
+  assert.equal(parsed[1].expirationDate, 1900000000.5);
+});
+
+test("formatCookiesAsNetscape produces valid 7-column output and sanitizes tabs/newlines", () => {
+  const text = formatCookiesAsNetscape([
+    {
+      name: "sid",
+      value: "val\twith\nbreaks\r",
+      domain: ".app.example.com",
+      path: "/",
+      secure: true,
+      hostOnly: true,
+      session: true
+    },
+    {
+      name: "_ga",
+      value: "GA1.1.1.2",
+      domain: "example.com",
+      path: "/sub",
+      secure: false,
+      hostOnly: false,
+      session: false,
+      expirationDate: 1900000000.9
+    }
+  ]);
+
+  const lines = text.split("\n");
+  assert.equal(lines[0], "# Netscape HTTP Cookie File");
+  assert.equal(lines[1], "# Generated locally by CookieLens");
+  assert.equal(lines.length, 4);
+
+  const cols1 = lines[2].split("\t");
+  assert.equal(cols1.length, 7);
+  assert.deepEqual(cols1, ["app.example.com", "FALSE", "/", "TRUE", "0", "sid", "val with breaks "]);
+
+  const cols2 = lines[3].split("\t");
+  assert.equal(cols2.length, 7);
+  assert.deepEqual(cols2, [".example.com", "TRUE", "/sub", "FALSE", "1900000000", "_ga", "GA1.1.1.2"]);
+});
+

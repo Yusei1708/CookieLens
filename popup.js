@@ -1,6 +1,10 @@
 import {
   buildCookieUrl,
   formatBytes,
+  formatCookiePair,
+  formatCookiesAsHeader,
+  formatCookiesAsJson,
+  formatCookiesAsNetscape,
   formatDateTime,
   getCookieKey,
   getCookieOriginPattern,
@@ -30,6 +34,7 @@ const state = {
   activeTab: "overview",
   filterCategory: "all",
   searchQuery: "",
+  copyScope: "all",
   expandedKey: null,
   viewModes: new Map(), // cookieKey -> "raw" | "decoded"
   snapshot: null,
@@ -69,6 +74,10 @@ const dom = {
   searchInput: document.getElementById("search-input"),
   btnClearSearch: document.getElementById("btn-clear-search"),
   filterPills: document.getElementById("filter-pills"),
+  quickCopyCount: document.getElementById("quick-copy-count"),
+  btnQuickCopyHeader: document.getElementById("btn-quick-copy-header"),
+  btnQuickCopyJson: document.getElementById("btn-quick-copy-json"),
+  btnQuickCopyNetscape: document.getElementById("btn-quick-copy-netscape"),
   cookieList: document.getElementById("cookie-list"),
 
   snapshotStatusText: document.getElementById("snapshot-status-text"),
@@ -76,6 +85,12 @@ const dom = {
   btnCompareSnapshot: document.getElementById("btn-compare-snapshot"),
   btnClearSnapshot: document.getElementById("btn-clear-snapshot"),
   diffResults: document.getElementById("diff-results"),
+
+  copyScope: document.getElementById("copy-scope"),
+  copyScopeCount: document.getElementById("copy-scope-count"),
+  btnCopyHeader: document.getElementById("btn-copy-header"),
+  btnCopyJson: document.getElementById("btn-copy-json"),
+  btnCopyNetscape: document.getElementById("btn-copy-netscape"),
 
   btnCleanTracking: document.getElementById("btn-clean-tracking"),
   btnCleanPreferences: document.getElementById("btn-clean-preferences"),
@@ -271,6 +286,56 @@ async function loadCookiesAndRender() {
   renderToolsTab();
 }
 
+function getFilteredEntries() {
+  const query = state.searchQuery.trim().toLowerCase();
+  return state.entries.filter((entry) => {
+    if (state.filterCategory !== "all" && entry.categoryInfo.category !== state.filterCategory) {
+      return false;
+    }
+    if (!query) return true;
+    const nameMatch = entry.cookie.name.toLowerCase().includes(query);
+    const valMatch = String(entry.cookie.value || "").toLowerCase().includes(query);
+    const decodedMatch = entry.decoded.changed && entry.decoded.decoded.toLowerCase().includes(query);
+    return nameMatch || valMatch || decodedMatch;
+  });
+}
+
+function getScopedCopyCookies() {
+  if (state.copyScope === "session") {
+    return (state.grouped.groups.session || []).map((entry) => entry.cookie);
+  }
+  if (state.copyScope === "no_tracking") {
+    return state.entries
+      .filter((entry) => entry.categoryInfo.category !== "tracking")
+      .map((entry) => entry.cookie);
+  }
+  return state.rawCookies;
+}
+
+async function copyCookiesFormatted(cookies, format) {
+  if (!cookies || cookies.length === 0) {
+    showToast("Không có cookie nào để sao chép");
+    return;
+  }
+
+  let output = "";
+  let formatLabel = "";
+  if (format === "header") {
+    output = formatCookiesAsHeader(cookies);
+    formatLabel = "Header string";
+  } else if (format === "json") {
+    output = formatCookiesAsJson(cookies);
+    formatLabel = "JSON";
+  } else if (format === "netscape") {
+    output = formatCookiesAsNetscape(cookies);
+    formatLabel = "Netscape";
+  } else {
+    return;
+  }
+
+  await copyText(output, `${cookies.length} cookie (${formatLabel})`);
+}
+
 function renderOverview() {
   const summary = summarizeSecurity(state.entries);
   dom.tabCountTotal.textContent = String(state.entries.length);
@@ -307,16 +372,12 @@ function renderOverview() {
   const query = state.searchQuery.trim().toLowerCase();
   dom.btnClearSearch.classList.toggle("hidden", query.length === 0);
 
-  const filtered = state.entries.filter((entry) => {
-    if (state.filterCategory !== "all" && entry.categoryInfo.category !== state.filterCategory) {
-      return false;
-    }
-    if (!query) return true;
-    const nameMatch = entry.cookie.name.toLowerCase().includes(query);
-    const valMatch = String(entry.cookie.value || "").toLowerCase().includes(query);
-    const decodedMatch = entry.decoded.changed && entry.decoded.decoded.toLowerCase().includes(query);
-    return nameMatch || valMatch || decodedMatch;
-  });
+  const filtered = getFilteredEntries();
+  const hasFiltered = filtered.length > 0;
+  dom.quickCopyCount.textContent = String(filtered.length);
+  dom.btnQuickCopyHeader.disabled = !hasFiltered;
+  dom.btnQuickCopyJson.disabled = !hasFiltered;
+  dom.btnQuickCopyNetscape.disabled = !hasFiltered;
 
   clearElement(dom.cookieList);
 
@@ -354,7 +415,7 @@ function buildCookieCard(entry) {
     className: `cookie-card${isExpanded ? " expanded" : ""}`
   });
 
-  const header = el(
+  const expandBtn = el(
     "button",
     {
       className: "cookie-header",
@@ -379,7 +440,21 @@ function buildCookieCard(entry) {
     ]
   );
 
-  card.append(header);
+  const quickCopyBtn = el("button", {
+    className: "cookie-copy-mini",
+    text: "Chép",
+    attrs: {
+      type: "button",
+      title: `Sao chép nhanh ${cookie.name}=value`,
+      "aria-label": `Sao chép nhanh cookie ${cookie.name}`
+    },
+    onClick: (event) => {
+      event.stopPropagation();
+      copyText(formatCookiePair(cookie), `cookie "${cookie.name}"`);
+    }
+  });
+
+  card.append(el("div", { className: "cookie-header-wrap" }, [expandBtn, quickCopyBtn]));
 
   if (!isExpanded) return card;
 
@@ -447,7 +522,7 @@ function buildCookieCard(entry) {
     el("ul", { className: "issues-list" }, issueNodes),
     el("p", { className: "tiny-note", text: `Phân loại: ${categoryInfo.reason}` }),
     el("div", { className: "cookie-actions" }, [
-      el("div", { className: "button-row" }, [
+      el("div", { className: "button-row wrap-row" }, [
         el("button", {
           className: "btn btn-secondary btn-sm",
           text: "Sao chép tên",
@@ -459,6 +534,12 @@ function buildCookieCard(entry) {
           text: "Sao chép giá trị",
           attrs: { type: "button" },
           onClick: () => copyText(displayedValue, currentMode === "decoded" && decoded.changed ? "giá trị Decoded" : "giá trị Raw")
+        }),
+        el("button", {
+          className: "btn btn-secondary btn-sm",
+          text: "Sao chép name=value",
+          attrs: { type: "button" },
+          onClick: () => copyText(formatCookiePair(cookie), `cặp ${cookie.name}=value`)
         })
       ]),
       el("button", {
@@ -888,6 +969,24 @@ function bindEvents() {
     renderDiffTab();
     showToast("Đã xóa snapshot tạm");
   });
+
+  dom.btnQuickCopyHeader.addEventListener("click", () => {
+    copyCookiesFormatted(getFilteredEntries().map((entry) => entry.cookie), "header");
+  });
+  dom.btnQuickCopyJson.addEventListener("click", () => {
+    copyCookiesFormatted(getFilteredEntries().map((entry) => entry.cookie), "json");
+  });
+  dom.btnQuickCopyNetscape.addEventListener("click", () => {
+    copyCookiesFormatted(getFilteredEntries().map((entry) => entry.cookie), "netscape");
+  });
+
+  dom.copyScope.addEventListener("change", () => {
+    state.copyScope = dom.copyScope.value;
+    renderToolsTab();
+  });
+  dom.btnCopyHeader.addEventListener("click", () => copyCookiesFormatted(getScopedCopyCookies(), "header"));
+  dom.btnCopyJson.addEventListener("click", () => copyCookiesFormatted(getScopedCopyCookies(), "json"));
+  dom.btnCopyNetscape.addEventListener("click", () => copyCookiesFormatted(getScopedCopyCookies(), "netscape"));
 
   dom.btnCleanTracking.addEventListener("click", () => promptDeleteCategory("tracking"));
   dom.btnCleanPreferences.addEventListener("click", () => promptDeleteCategory("preferences"));

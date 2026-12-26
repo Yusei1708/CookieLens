@@ -1,6 +1,6 @@
 # CookieLens
 
-Chrome extension (Manifest V3) giúp đọc, giải mã, phân loại, chấm điểm cờ bảo mật, so sánh trước–sau (Cookie Diff) và dọn dẹp cookie **100% cục bộ** ngay trên tab hiện tại.
+Chrome extension (Manifest V3) giúp đọc, giải mã, sao chép, phân loại, chấm điểm cờ bảo mật, so sánh trước–sau (Cookie Diff) và dọn dẹp cookie **100% cục bộ** ngay trên tab hiện tại.
 
 - **Không framework, không bundler** — HTML, CSS và Vanilla JavaScript (ES Modules) thuần, nạp trực tiếp qua **Load unpacked**.
 - **Chỉ xử lý cục bộ** — không gửi bất kỳ dữ liệu nào ra máy chủ bên ngoài, CSP khóa cứng `connect-src 'none'`.
@@ -20,11 +20,15 @@ Chrome extension (Manifest V3) giúp đọc, giải mã, phân loại, chấm đ
    - Gắn nhãn 3 mức kèm giải thích tiếng Việt: **Ổn**, **Lưu ý**, **Thiếu cờ quan trọng** và điểm `0–100`.
 3. **Tự động giải mã giá trị (`src/decoder.js`):**
    - Chuyển đổi nhanh **Raw ↔ Decoded**, hỗ trợ chuỗi lồng nhau giới hạn độ sâu: URL-decode, Base64 / Base64URL (chuẩn UTF-8), tách header/payload JWT (không xác thực chữ ký), và định dạng đẹp JSON.
-   - Nút sao chép nhanh tên hoặc giá trị cookie.
-4. **Cookie Diff — So sánh trước/sau (`src/diff.js`):**
+   - Nút sao chép nhanh tên, giá trị hoặc cặp `name=value` của từng cookie.
+4. **Sao chép cookie (`src/utils.js`):**
+   - **Chép nhanh 1 chạm** `name=value` ngay trên đầu mỗi thẻ cookie trong tab **Tổng quan**.
+   - Thanh **Chép nhanh** cho danh sách đang lọc (tab **Tổng quan**) và mục **Sao chép cookie** chuyên biệt (đầu tab **Công cụ**, chọn phạm vi *Toàn bộ trang* / *Chỉ Phiên đăng nhập* / *Trừ nhóm Theo dõi*).
+   - Hỗ trợ 3 định dạng: **Header string** (`a=1; b=2`), **JSON**, và **Netscape** (`cookies.txt`).
+5. **Cookie Diff — So sánh trước/sau (`src/diff.js`):**
    - Chụp snapshot tạm thời vào `chrome.storage.session` (cô lập theo từng `storeId` và `origin`, tự xóa khi đóng trình duyệt).
    - Đối chiếu theo khóa `name + domain + path`, phân rõ **Mới tạo**, **Đã bị xóa**, **Đã thay đổi** (chỉ rõ từng cờ/giá trị thay đổi).
-5. **Dọn nhanh & Sao lưu JSON cục bộ (`src/crypto.js`):**
+6. **Dọn nhanh & Sao lưu JSON cục bộ (`src/crypto.js`):**
    - Xóa lẻ từng cookie hoặc xóa hàng loạt theo nhóm (nổi bật nút **Xóa toàn bộ cookie Theo dõi** và giữ nguyên nhóm Phiên đăng nhập; luôn có hộp thoại xác nhận nội bộ trước khi xóa).
    - Xuất/Nhập JSON phục vụ kiểm thử website của chính bạn, có cảnh báo bảo mật rõ ràng.
    - Tùy chọn mã hóa mật khẩu bằng **Web Crypto API** (`PBKDF2-SHA256`, `310,000` vòng, `salt` 16 byte ngẫu nhiên + `AES-GCM-256`, `iv` 12 byte ngẫu nhiên).
