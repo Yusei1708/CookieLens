@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "CookieLens",
+  "version": "0.1.0",
+  "description": "Đọc, giải mã, phân loại, chấm điểm cờ bảo mật, so sánh trước–sau và dọn dẹp cookie cục bộ trên tab hiện tại.",
+  "permissions": [
+    "cookies",
+    "activeTab",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none';"
+  },
+  "action": {
+    "default_title": "CookieLens",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
