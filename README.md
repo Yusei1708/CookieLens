@@ -21,10 +21,11 @@ Chrome extension (Manifest V3) giúp đọc, giải mã, sao chép, phân loại
 3. **Tự động giải mã giá trị (`src/decoder.js`):**
    - Chuyển đổi nhanh **Raw ↔ Decoded**, hỗ trợ chuỗi lồng nhau giới hạn độ sâu: URL-decode, Base64 / Base64URL (chuẩn UTF-8), tách header/payload JWT (không xác thực chữ ký), và định dạng đẹp JSON.
    - Nút sao chép nhanh tên, giá trị hoặc cặp `name=value` của từng cookie.
-4. **Sao chép cookie (`src/utils.js`):**
-   - **Chép nhanh 1 chạm** `name=value` ngay trên đầu mỗi thẻ cookie trong tab **Tổng quan**.
-   - Thanh **Chép nhanh** cho danh sách đang lọc (tab **Tổng quan**) và mục **Sao chép cookie** chuyên biệt (đầu tab **Công cụ**, chọn phạm vi *Toàn bộ trang* / *Chỉ Phiên đăng nhập* / *Trừ nhóm Theo dõi*).
-   - Hỗ trợ 3 định dạng: **Header string** (`a=1; b=2`), **JSON**, và **Netscape** (`cookies.txt`).
+4. **Sao chép cookie & Dán mở trang (`src/utils.js`, `src/transfer.js`):**
+   - **Chép phiên mở trang (Cookie + URL):** đóng gói cookie kèm đúng địa chỉ trang hiện tại (có sẵn ở nút **Phiên+URL** trong tab **Tổng quan** và đầu tab **Công cụ**).
+   - **Dán cookie & Mở trang web:** dán trực tiếp ngay trong tab **Công cụ** hoặc mở thẳng từ **Tab mới / trang bị hạn chế** qua nút **Dán cookie & Mở trang web**. Tự động nhận diện 5 định dạng (*Gói phiên CookieLens*, *Sao lưu JSON*, *Mảng JSON*, *Netscape cookies.txt* kể cả `#HttpOnly_`, và *HTTP Cookie Header*), xin quyền đích rồi nạp cookie và mở ngay trang web đó.
+   - **Chép nhanh 1 chạm** `name=value` ngay trên đầu mỗi thẻ cookie trong tab **Tổng quan**, kèm 3 định dạng **Header string** (`a=1; b=2`), **JSON**, và **Netscape** (`cookies.txt`).
+   - *Lưu ý: Chỉ dùng để kiểm thử cục bộ hoặc chuyển phiên đăng nhập của chính bạn.*
 5. **Cookie Diff — So sánh trước/sau (`src/diff.js`):**
    - Chụp snapshot tạm thời vào `chrome.storage.session` (cô lập theo từng `storeId` và `origin`, tự xóa khi đóng trình duyệt).
    - Đối chiếu theo khóa `name + domain + path`, phân rõ **Mới tạo**, **Đã bị xóa**, **Đã thay đổi** (chỉ rõ từng cờ/giá trị thay đổi).

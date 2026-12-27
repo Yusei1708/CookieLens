@@ -1,5 +1,6 @@
 import {
   buildCookieUrl,
+  buildOriginPattern,
   formatBytes,
   formatCookiePair,
   formatCookiesAsHeader,
@@ -22,6 +23,7 @@ import {
   encryptBackup,
   parseBackupFile
 } from "./src/crypto.js";
+import { formatCookiesAsSessionBundle, parsePastedCookies } from "./src/transfer.js";
 
 const state = {
   tab: null,
@@ -35,6 +37,11 @@ const state = {
   filterCategory: "all",
   searchQuery: "",
   copyScope: "all",
+  lastNonPastePanel: "main",
+  pasteParsed: null,
+  pasteTargetUrlTouched: false,
+  pasteMissingOrigins: [],
+  pasteCheckSeq: 0,
   expandedKey: null,
   viewModes: new Map(), // cookieKey -> "raw" | "decoded"
   snapshot: null,
@@ -52,10 +59,15 @@ const dom = {
   panelLoading: document.getElementById("panel-loading"),
   panelUnsupported: document.getElementById("panel-unsupported"),
   unsupportedReason: document.getElementById("unsupported-reason"),
+  btnOpenPasteFromUnsupported: document.getElementById("btn-open-paste-from-unsupported"),
   panelPermission: document.getElementById("panel-permission"),
   permissionOriginBox: document.getElementById("permission-origin-box"),
   btnRequestPermission: document.getElementById("btn-request-permission"),
+  btnOpenPasteFromPermission: document.getElementById("btn-open-paste-from-permission"),
   permissionStatus: document.getElementById("permission-status"),
+  panelPaste: document.getElementById("panel-paste"),
+  btnPasteBack: document.getElementById("btn-paste-back"),
+  standalonePasteHost: document.getElementById("standalone-paste-host"),
   panelMain: document.getElementById("panel-main"),
 
   tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
@@ -75,6 +87,7 @@ const dom = {
   btnClearSearch: document.getElementById("btn-clear-search"),
   filterPills: document.getElementById("filter-pills"),
   quickCopyCount: document.getElementById("quick-copy-count"),
+  btnQuickCopySession: document.getElementById("btn-quick-copy-session"),
   btnQuickCopyHeader: document.getElementById("btn-quick-copy-header"),
   btnQuickCopyJson: document.getElementById("btn-quick-copy-json"),
   btnQuickCopyNetscape: document.getElementById("btn-quick-copy-netscape"),
@@ -88,9 +101,22 @@ const dom = {
 
   copyScope: document.getElementById("copy-scope"),
   copyScopeCount: document.getElementById("copy-scope-count"),
+  btnCopySession: document.getElementById("btn-copy-session"),
   btnCopyHeader: document.getElementById("btn-copy-header"),
   btnCopyJson: document.getElementById("btn-copy-json"),
   btnCopyNetscape: document.getElementById("btn-copy-netscape"),
+
+  toolsPasteHost: document.getElementById("tools-paste-host"),
+  pasteSessionCard: document.getElementById("paste-session-card"),
+  pasteDetectedBadge: document.getElementById("paste-detected-badge"),
+  pasteCookieInput: document.getElementById("paste-cookie-input"),
+  pasteTargetUrl: document.getElementById("paste-target-url"),
+  pasteOpenNewTab: document.getElementById("paste-open-new-tab"),
+  pastePermHint: document.getElementById("paste-perm-hint"),
+  btnPasteClipboard: document.getElementById("btn-paste-clipboard"),
+  btnPasteClear: document.getElementById("btn-paste-clear"),
+  btnApplyAndOpen: document.getElementById("btn-apply-and-open"),
+  pasteResult: document.getElementById("paste-result"),
 
   btnCleanTracking: document.getElementById("btn-clean-tracking"),
   btnCleanPreferences: document.getElementById("btn-clean-preferences"),
@@ -319,21 +345,32 @@ async function copyCookiesFormatted(cookies, format) {
   }
 
   let output = "";
-  let formatLabel = "";
-  if (format === "header") {
+  let toastLabel = "";
+  if (format === "session") {
+    if (!state.tabInfo?.supported) {
+      showToast("Chưa có URL trang hợp lệ để đóng gói phiên");
+      return;
+    }
+    output = formatCookiesAsSessionBundle({
+      url: state.tabInfo.url.href,
+      origin: state.tabInfo.origin,
+      cookies
+    });
+    toastLabel = `phiên (${cookies.length} cookie + URL)`;
+  } else if (format === "header") {
     output = formatCookiesAsHeader(cookies);
-    formatLabel = "Header string";
+    toastLabel = `${cookies.length} cookie (Header string)`;
   } else if (format === "json") {
     output = formatCookiesAsJson(cookies);
-    formatLabel = "JSON";
+    toastLabel = `${cookies.length} cookie (JSON)`;
   } else if (format === "netscape") {
     output = formatCookiesAsNetscape(cookies);
-    formatLabel = "Netscape";
+    toastLabel = `${cookies.length} cookie (Netscape)`;
   } else {
     return;
   }
 
-  await copyText(output, `${cookies.length} cookie (${formatLabel})`);
+  await copyText(output, toastLabel);
 }
 
 function renderOverview() {
@@ -375,6 +412,7 @@ function renderOverview() {
   const filtered = getFilteredEntries();
   const hasFiltered = filtered.length > 0;
   dom.quickCopyCount.textContent = String(filtered.length);
+  dom.btnQuickCopySession.disabled = !hasFiltered;
   dom.btnQuickCopyHeader.disabled = !hasFiltered;
   dom.btnQuickCopyJson.disabled = !hasFiltered;
   dom.btnQuickCopyNetscape.disabled = !hasFiltered;
@@ -654,6 +692,15 @@ function buildDiffSection(title, variant, entries) {
 
 function renderToolsTab() {
   const { counts } = state.grouped;
+  const scopedCookies = getScopedCopyCookies();
+  const hasScoped = scopedCookies.length > 0;
+  dom.copyScope.value = state.copyScope;
+  dom.copyScopeCount.textContent = `${scopedCookies.length} cookie`;
+  dom.btnCopySession.disabled = !hasScoped;
+  dom.btnCopyHeader.disabled = !hasScoped;
+  dom.btnCopyJson.disabled = !hasScoped;
+  dom.btnCopyNetscape.disabled = !hasScoped;
+
   dom.countCleanTracking.textContent = String(counts.tracking || 0);
   dom.countCleanPreferences.textContent = String(counts.preferences || 0);
   dom.countCleanOther.textContent = String(counts.other || 0);
@@ -664,6 +711,238 @@ function renderToolsTab() {
   dom.btnCleanOther.disabled = (counts.other || 0) === 0;
   dom.btnCleanSession.disabled = (counts.session || 0) === 0;
   dom.btnExportJson.disabled = state.rawCookies.length === 0;
+}
+
+function setPasteBadge(text, variant = "neutral") {
+  dom.pasteDetectedBadge.textContent = text;
+  dom.pasteDetectedBadge.className = `badge badge-${variant}`;
+}
+
+async function checkPastePermissions(targetUrl, cookies) {
+  const seq = ++state.pasteCheckSeq;
+  const targetInfo = inspectTabUrl(targetUrl);
+  if (!targetInfo.supported || !Array.isArray(cookies) || cookies.length === 0) {
+    state.pasteMissingOrigins = [];
+    dom.pastePermHint.classList.add("hidden");
+    dom.pastePermHint.textContent = "";
+    return;
+  }
+
+  const originSet = new Set([buildOriginPattern(targetInfo.url)]);
+  for (const cookie of cookies) {
+    if (cookie.domain) {
+      originSet.add(getCookieOriginPattern(cookie));
+    }
+  }
+
+  const missing = [];
+  for (const origin of originSet) {
+    try {
+      const has = await chrome.permissions.contains({ origins: [origin] });
+      if (!has) missing.push(origin);
+    } catch {
+      missing.push(origin);
+    }
+  }
+
+  if (seq !== state.pasteCheckSeq) return;
+  state.pasteMissingOrigins = missing;
+
+  if (missing.length > 0) {
+    dom.pastePermHint.textContent = `Khi bấm mở, trình duyệt sẽ hỏi quyền ghi cookie cho: ${missing.join(", ")}`;
+    dom.pastePermHint.classList.remove("hidden");
+  } else {
+    dom.pastePermHint.classList.add("hidden");
+    dom.pastePermHint.textContent = "";
+  }
+}
+
+function refreshPastePreview() {
+  hideInlineStatus(dom.pasteResult);
+  const rawText = dom.pasteCookieInput.value.trim();
+
+  if (!rawText) {
+    state.pasteParsed = null;
+    state.pasteMissingOrigins = [];
+    state.pasteCheckSeq++;
+    setPasteBadge("Chưa có dữ liệu", "neutral");
+    dom.pastePermHint.classList.add("hidden");
+    dom.pastePermHint.textContent = "";
+    dom.btnApplyAndOpen.disabled = true;
+    return;
+  }
+
+  const manualUrl = dom.pasteTargetUrl.value.trim();
+  const fallbackForParse = manualUrl || (state.tabInfo?.supported ? state.tabInfo.url.href : "");
+
+  let parsed;
+  try {
+    parsed = parsePastedCookies(rawText, fallbackForParse);
+  } catch (err) {
+    state.pasteParsed = null;
+    state.pasteMissingOrigins = [];
+    state.pasteCheckSeq++;
+    setPasteBadge("Lỗi định dạng", "sec-critical");
+    dom.pastePermHint.classList.add("hidden");
+    dom.btnApplyAndOpen.disabled = true;
+    setInlineStatus(dom.pasteResult, err.message || "Không thể đọc dữ liệu cookie dán vào.", "error");
+    return;
+  }
+
+  // Auto-fill target URL when user hasn't manually edited it
+  if (!state.pasteTargetUrlTouched && parsed.targetUrl) {
+    dom.pasteTargetUrl.value = parsed.targetUrl;
+  }
+
+  const finalUrl = dom.pasteTargetUrl.value.trim() || parsed.targetUrl;
+  const targetInfo = inspectTabUrl(finalUrl);
+
+  // If format is HTTP Header and we have a valid final URL, re-parse so every cookie gets domain/secure
+  if (parsed.format === "header" && targetInfo.supported) {
+    parsed = parsePastedCookies(rawText, targetInfo.url.href);
+  }
+
+  state.pasteParsed = parsed;
+  setPasteBadge(`${parsed.formatLabel} • ${parsed.cookies.length}`, "sec-ok");
+
+  if (!finalUrl) {
+    dom.btnApplyAndOpen.disabled = true;
+    dom.pastePermHint.classList.add("hidden");
+    setInlineStatus(dom.pasteResult, "Hãy nhập URL trang web đích (https://...) ở ô bên trên để áp dụng và mở trang.", "error");
+    return;
+  }
+
+  if (!targetInfo.supported) {
+    dom.btnApplyAndOpen.disabled = true;
+    dom.pastePermHint.classList.add("hidden");
+    setInlineStatus(dom.pasteResult, targetInfo.reason || "URL trang web đích không hợp lệ.", "error");
+    return;
+  }
+
+  dom.btnApplyAndOpen.disabled = false;
+  checkPastePermissions(targetInfo.url.href, parsed.cookies);
+}
+
+async function handlePasteClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text) {
+      showToast("Clipboard đang trống");
+      return;
+    }
+    dom.pasteCookieInput.value = text;
+    state.pasteTargetUrlTouched = false;
+    refreshPastePreview();
+    showToast("Đã dán dữ liệu từ clipboard");
+  } catch {
+    showToast("Trình duyệt chặn đọc clipboard tự động — hãy bấm Ctrl+V vào ô nhập.");
+    dom.pasteCookieInput.focus();
+  }
+}
+
+function clearPasteForm() {
+  dom.pasteCookieInput.value = "";
+  dom.pasteTargetUrl.value = "";
+  state.pasteTargetUrlTouched = false;
+  state.pasteParsed = null;
+  state.pasteMissingOrigins = [];
+  state.pasteCheckSeq++;
+  setPasteBadge("Chưa có dữ liệu", "neutral");
+  dom.pastePermHint.classList.add("hidden");
+  dom.pastePermHint.textContent = "";
+  hideInlineStatus(dom.pasteResult);
+  dom.btnApplyAndOpen.disabled = true;
+}
+
+function handleApplyPastedCookiesAndOpen() {
+  const parsed = state.pasteParsed;
+  const rawUrl = dom.pasteTargetUrl.value.trim();
+  const targetInfo = inspectTabUrl(rawUrl);
+
+  if (!parsed || !Array.isArray(parsed.cookies) || parsed.cookies.length === 0) {
+    setInlineStatus(dom.pasteResult, "Chưa có dữ liệu cookie hợp lệ để áp dụng.", "error");
+    return;
+  }
+  if (!targetInfo.supported) {
+    setInlineStatus(dom.pasteResult, targetInfo.reason || "URL trang web đích không hợp lệ.", "error");
+    return;
+  }
+
+  const finalUrl = targetInfo.url.href;
+  const cookiesToApply = parsed.cookies;
+  const missingOrigins = [...state.pasteMissingOrigins];
+
+  const executeApplyAndOpen = async () => {
+    dom.btnApplyAndOpen.disabled = true;
+    let restored = 0;
+    let skippedExpired = 0;
+    let failed = 0;
+
+    for (const cookie of cookiesToApply) {
+      const prepared = buildSetCookieDetails(cookie, state.storeId);
+      if (prepared.expired) {
+        skippedExpired++;
+        continue;
+      }
+      try {
+        const res = await chrome.cookies.set(prepared.details);
+        if (res) {
+          restored++;
+        } else {
+          failed++;
+        }
+      } catch {
+        failed++;
+      }
+    }
+
+    const parts = [`Đã nạp ${restored}/${cookiesToApply.length} cookie`];
+    if (skippedExpired > 0) parts.push(`bỏ qua ${skippedExpired} hết hạn`);
+    if (failed > 0) parts.push(`${failed} lỗi`);
+
+    if (restored === 0 && skippedExpired === 0 && failed > 0) {
+      setInlineStatus(dom.pasteResult, parts.join(" • "), "error");
+      dom.btnApplyAndOpen.disabled = false;
+      return;
+    }
+
+    setInlineStatus(dom.pasteResult, `${parts.join(" • ")} — đang mở trang...`, failed > 0 ? "error" : "success");
+
+    try {
+      if (dom.pasteOpenNewTab.checked || !state.tab?.id) {
+        await chrome.tabs.create({ url: finalUrl, active: true });
+      } else {
+        await chrome.tabs.update(state.tab.id, { url: finalUrl });
+      }
+    } catch (err) {
+      setInlineStatus(dom.pasteResult, `Đã nạp cookie nhưng không mở được tab: ${err?.message || "lỗi"}`, "error");
+      dom.btnApplyAndOpen.disabled = false;
+      return;
+    }
+
+    dom.btnApplyAndOpen.disabled = false;
+    showToast(`Đã nạp ${restored} cookie & mở trang`);
+  };
+
+  // CRITICAL MV3 rule: call chrome.permissions.request synchronously inside the click handler (no prior await)
+  if (missingOrigins.length > 0) {
+    chrome.permissions.request({ origins: missingOrigins }, async (granted) => {
+      if (chrome.runtime.lastError) {
+        setInlineStatus(dom.pasteResult, `Không thể xin quyền: ${chrome.runtime.lastError.message}`, "error");
+        return;
+      }
+      if (!granted) {
+        setInlineStatus(dom.pasteResult, "Bạn đã từ chối quyền ghi cookie cho trang web đích.", "error");
+        return;
+      }
+      state.pasteMissingOrigins = [];
+      dom.pastePermHint.classList.add("hidden");
+      await executeApplyAndOpen();
+    });
+    return;
+  }
+
+  executeApplyAndOpen();
 }
 
 function switchTab(tabId) {
@@ -970,6 +1249,23 @@ function bindEvents() {
     showToast("Đã xóa snapshot tạm");
   });
 
+  dom.btnOpenPasteFromUnsupported.addEventListener("click", () => {
+    showPanel("paste");
+    refreshPastePreview();
+    dom.pasteCookieInput.focus();
+  });
+  dom.btnOpenPasteFromPermission.addEventListener("click", () => {
+    showPanel("paste");
+    refreshPastePreview();
+    dom.pasteCookieInput.focus();
+  });
+  dom.btnPasteBack.addEventListener("click", () => {
+    showPanel(state.lastNonPastePanel || "unsupported");
+  });
+
+  dom.btnQuickCopySession.addEventListener("click", () => {
+    copyCookiesFormatted(getFilteredEntries().map((entry) => entry.cookie), "session");
+  });
   dom.btnQuickCopyHeader.addEventListener("click", () => {
     copyCookiesFormatted(getFilteredEntries().map((entry) => entry.cookie), "header");
   });
@@ -984,9 +1280,24 @@ function bindEvents() {
     state.copyScope = dom.copyScope.value;
     renderToolsTab();
   });
+  dom.btnCopySession.addEventListener("click", () => copyCookiesFormatted(getScopedCopyCookies(), "session"));
   dom.btnCopyHeader.addEventListener("click", () => copyCookiesFormatted(getScopedCopyCookies(), "header"));
   dom.btnCopyJson.addEventListener("click", () => copyCookiesFormatted(getScopedCopyCookies(), "json"));
   dom.btnCopyNetscape.addEventListener("click", () => copyCookiesFormatted(getScopedCopyCookies(), "netscape"));
+
+  dom.pasteCookieInput.addEventListener("input", () => {
+    if (!dom.pasteCookieInput.value.trim()) {
+      state.pasteTargetUrlTouched = false;
+    }
+    refreshPastePreview();
+  });
+  dom.pasteTargetUrl.addEventListener("input", () => {
+    state.pasteTargetUrlTouched = dom.pasteTargetUrl.value.trim().length > 0;
+    refreshPastePreview();
+  });
+  dom.btnPasteClipboard.addEventListener("click", handlePasteClipboard);
+  dom.btnPasteClear.addEventListener("click", clearPasteForm);
+  dom.btnApplyAndOpen.addEventListener("click", handleApplyPastedCookiesAndOpen);
 
   dom.btnCleanTracking.addEventListener("click", () => promptDeleteCategory("tracking"));
   dom.btnCleanPreferences.addEventListener("click", () => promptDeleteCategory("preferences"));
@@ -1025,6 +1336,9 @@ async function init() {
     state.tab = activeTab || null;
     state.isIncognito = Boolean(activeTab?.incognito);
     dom.incognitoBadge.classList.toggle("hidden", !state.isIncognito);
+    if (activeTab) {
+      state.storeId = await resolveCookieStoreId(activeTab);
+    }
 
     const info = inspectTabUrl(activeTab?.url);
     state.tabInfo = info;
@@ -1038,7 +1352,6 @@ async function init() {
 
     dom.activeOrigin.textContent = info.origin;
     dom.activeOrigin.title = info.origin;
-    state.storeId = await resolveCookieStoreId(activeTab);
 
     const hasPerm = await chrome.permissions.contains({ origins: [info.originPattern] });
     if (!hasPerm) {

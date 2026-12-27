@@ -1104,8 +1104,71 @@ body {
   gap: 6px;
 }
 
+.copy-format-3col {
+  grid-template-columns: repeat(3, 1fr);
+}
+
 .copy-full {
   grid-column: 1 / -1;
+}
+
+/* Paste & Open session panel */
+.paste-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.paste-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.textarea-input {
+  width: 100%;
+  min-height: 76px;
+  max-height: 150px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.textarea-input::placeholder {
+  color: var(--text-subtle);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+}
+
+.textarea-input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 0;
+  border-color: var(--primary);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--primary);
 }
 
 /* Cleanup buttons */

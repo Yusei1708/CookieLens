@@ -34,7 +34,10 @@
         <div class="state-icon state-icon-muted" aria-hidden="true">!</div>
         <h2 class="state-title">Trang này không hỗ trợ đọc cookie</h2>
         <p id="unsupported-reason" class="state-desc">Trình duyệt hạn chế tiện ích truy cập trang nội bộ.</p>
-        <p class="state-hint">Hãy mở một trang web HTTP hoặc HTTPS thông thường rồi mở lại CookieLens.</p>
+        <p class="state-hint">Hãy mở một trang web HTTP hoặc HTTPS thông thường, hoặc dán cookie đã chép để mở thẳng trang đích:</p>
+        <button id="btn-open-paste-from-unsupported" class="btn btn-primary btn-sm" type="button">
+          Dán cookie &amp; Mở trang web
+        </button>
       </section>
 
       <!-- State: Permission required -->
@@ -48,7 +51,19 @@
         <button id="btn-request-permission" class="btn btn-primary btn-block" type="button">
           Cho phép đọc cookie trang này
         </button>
+        <button id="btn-open-paste-from-permission" class="btn btn-secondary btn-sm btn-block" type="button">
+          Dán cookie &amp; Mở trang web
+        </button>
         <p id="permission-status" class="inline-status hidden" role="status"></p>
+      </section>
+
+      <!-- State: Standalone Paste & Open panel (accessible from New Tab / restricted / unpermitted pages) -->
+      <section id="panel-paste" class="paste-panel hidden">
+        <div class="paste-header-row">
+          <button id="btn-paste-back" class="btn btn-ghost btn-sm" type="button">← Quay lại</button>
+          <h2 class="section-title">Dán cookie &amp; Mở trang web</h2>
+        </div>
+        <div id="standalone-paste-host"></div>
       </section>
 
       <!-- State: Main 3-tab workspace -->
@@ -121,8 +136,9 @@
           <div id="filter-pills" class="filter-pills" role="group" aria-label="Lọc theo nhóm cookie"></div>
 
           <div id="quick-copy-bar" class="quick-copy-bar" role="group" aria-label="Sao chép nhanh cookie đang lọc">
-            <span class="quick-copy-label">Chép nhanh (<span id="quick-copy-count">0</span>):</span>
+            <span class="quick-copy-label">Chép (<span id="quick-copy-count">0</span>):</span>
             <div class="quick-copy-actions">
+              <button id="btn-quick-copy-session" class="btn btn-primary btn-xs" type="button" title="Sao chép cookie kèm URL để dán và mở thẳng trang web này">Phiên+URL</button>
               <button id="btn-quick-copy-header" class="btn btn-secondary btn-xs" type="button" title="Sao chép dạng HTTP Cookie header (a=1; b=2)">Header</button>
               <button id="btn-quick-copy-json" class="btn btn-secondary btn-xs" type="button" title="Sao chép mảng JSON">JSON</button>
               <button id="btn-quick-copy-netscape" class="btn btn-secondary btn-xs" type="button" title="Sao chép định dạng Netscape cookies.txt">Netscape</button>
@@ -172,20 +188,68 @@
                 <option value="no_tracking">Trừ nhóm Theo dõi</option>
               </select>
             </div>
-            <div class="copy-format-grid">
-              <button id="btn-copy-header" class="btn btn-primary btn-sm copy-full" type="button">
-                Chép Header (a=1; b=2)
+            <div class="copy-format-grid copy-format-3col">
+              <button id="btn-copy-session" class="btn btn-primary btn-sm copy-full" type="button">
+                Chép phiên mở trang (Cookie + URL)
+              </button>
+              <button id="btn-copy-header" class="btn btn-secondary btn-sm" type="button">
+                Header
               </button>
               <button id="btn-copy-json" class="btn btn-secondary btn-sm" type="button">
-                Chép JSON
+                JSON
               </button>
               <button id="btn-copy-netscape" class="btn btn-secondary btn-sm" type="button">
-                Chép Netscape
+                Netscape
               </button>
             </div>
             <p class="tiny-note">
-              Lưu ý: Cookie sao chép có thể chứa phiên đăng nhập, tránh dán ở nơi công cộng.
+              Mẹo: Dùng <strong>Chép phiên mở trang (Cookie + URL)</strong> để dán sang máy/hồ sơ khác hoặc Tab mới và mở thẳng trang web đó. Tránh dán cookie phiên ở nơi công cộng.
             </p>
+          </div>
+
+          <div id="tools-paste-host">
+            <div id="paste-session-card" class="card">
+              <div class="card-title-row">
+                <h2 class="section-title">Dán cookie &amp; Mở trang</h2>
+                <span id="paste-detected-badge" class="badge badge-neutral">Chưa có dữ liệu</span>
+              </div>
+              <textarea
+                id="paste-cookie-input"
+                class="textarea-input"
+                rows="3"
+                placeholder="Dán gói phiên CookieLens (Cookie + URL), mảng JSON, Netscape cookies.txt hoặc Header (a=1; b=2)..."
+                spellcheck="false"
+                aria-label="Dán dữ liệu cookie"
+              ></textarea>
+              <div>
+                <label class="field-label" for="paste-target-url">URL trang web sẽ mở</label>
+                <input
+                  id="paste-target-url"
+                  class="text-input"
+                  type="url"
+                  placeholder="https://example.com/..."
+                  autocomplete="off"
+                  spellcheck="false"
+                >
+              </div>
+              <label class="checkbox-row">
+                <input id="paste-open-new-tab" type="checkbox" checked>
+                <span>Mở trang trong tab mới</span>
+              </label>
+              <p id="paste-perm-hint" class="tiny-note hidden"></p>
+              <div class="button-row">
+                <button id="btn-paste-clipboard" class="btn btn-secondary btn-sm" type="button">
+                  Dán từ clipboard
+                </button>
+                <button id="btn-paste-clear" class="btn btn-ghost btn-sm" type="button">
+                  Xóa ô
+                </button>
+              </div>
+              <button id="btn-apply-and-open" class="btn btn-primary btn-sm btn-block" type="button" disabled>
+                Áp dụng cookie &amp; Mở trang
+              </button>
+              <p id="paste-result" class="inline-status hidden" role="status"></p>
+            </div>
           </div>
 
           <div class="card">
