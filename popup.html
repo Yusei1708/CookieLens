@@ -45,7 +45,7 @@
         <div class="state-icon state-icon-primary" aria-hidden="true">🔒</div>
         <h2 class="state-title">Cần cấp quyền cho trang này</h2>
         <p class="state-desc">
-          CookieLens không xin sẵn quyền trên mọi website. Bạn chỉ cần cấp quyền đọc và quản lý cookie cho đúng tên miền hiện tại:
+          CookieLens không xin sẵn quyền trên mọi website. Để đọc đầy đủ cookie tên miền gốc (ví dụ <code>.facebook.com</code>, <code>.instagram.com</code>), hãy cấp quyền cho đúng trang hiện tại:
         </p>
         <div id="permission-origin-box" class="origin-pill-lg"></div>
         <button id="btn-request-permission" class="btn btn-primary btn-block" type="button">
@@ -54,6 +54,7 @@
         <button id="btn-open-paste-from-permission" class="btn btn-secondary btn-sm btn-block" type="button">
           Dán cookie &amp; Mở trang web
         </button>
+        <p class="state-hint">Nếu hộp thoại cấp quyền của Chrome tự đóng popup sau khi bạn bấm Cho phép, hãy nhấn lại biểu tượng CookieLens.</p>
         <p id="permission-status" class="inline-status hidden" role="status"></p>
       </section>
 
@@ -131,6 +132,20 @@
               spellcheck="false"
             >
             <button id="btn-clear-search" class="btn btn-ghost btn-sm hidden" type="button">Xóa</button>
+          </div>
+
+          <div id="overview-controls" class="overview-controls">
+            <select id="read-scope" class="select-input select-xs" aria-label="Phạm vi đọc cookie">
+              <option value="domain">Toàn tên miền</option>
+              <option value="url">Chỉ URL hiện tại</option>
+            </select>
+            <select id="sort-mode" class="select-input select-xs" aria-label="Sắp xếp danh sách cookie">
+              <option value="category">Xếp: Theo nhóm</option>
+              <option value="name">Tên A → Z</option>
+              <option value="security">Bảo mật thấp → cao</option>
+              <option value="size">Kích thước lớn → nhỏ</option>
+            </select>
+            <button id="btn-add-cookie" class="btn btn-secondary btn-xs" type="button" title="Thêm cookie mới cho trang hiện tại">+ Thêm</button>
           </div>
 
           <div id="filter-pills" class="filter-pills" role="group" aria-label="Lọc theo nhóm cookie"></div>
@@ -235,6 +250,10 @@
               <label class="checkbox-row">
                 <input id="paste-open-new-tab" type="checkbox" checked>
                 <span>Mở trang trong tab mới</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="paste-clear-existing" type="checkbox" checked>
+                <span>Xóa cookie cũ của trang đích trước khi nạp</span>
               </label>
               <p id="paste-perm-hint" class="tiny-note hidden"></p>
               <div class="button-row">
@@ -344,6 +363,69 @@
         <button id="confirm-cancel" class="btn btn-ghost btn-sm" type="button">Hủy</button>
         <button id="confirm-ok" class="btn btn-danger btn-sm" type="button">Xác nhận xóa</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Accessible Cookie Editor modal (Add / Edit cookie) -->
+  <div id="cookie-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editor-title">
+    <div class="modal-card editor-modal-card">
+      <h2 id="editor-title" class="modal-title">Thêm cookie mới</h2>
+      <form id="editor-form" class="editor-form" novalidate>
+        <div>
+          <label class="field-label" for="editor-name">Tên cookie</label>
+          <input id="editor-name" class="text-input" type="text" placeholder="ví dụ: session_id" autocomplete="off" spellcheck="false" required>
+        </div>
+        <div>
+          <label class="field-label" for="editor-value">Giá trị</label>
+          <textarea id="editor-value" class="textarea-input" rows="2" placeholder="Nhập giá trị cookie..." spellcheck="false"></textarea>
+        </div>
+        <div class="editor-grid-2">
+          <div>
+            <label class="field-label" for="editor-domain">Domain</label>
+            <input id="editor-domain" class="text-input" type="text" placeholder=".facebook.com" autocomplete="off" spellcheck="false" required>
+          </div>
+          <div>
+            <label class="field-label" for="editor-path">Path</label>
+            <input id="editor-path" class="text-input" type="text" value="/" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="editor-same-site">SameSite</label>
+          <select id="editor-same-site" class="select-input">
+            <option value="unspecified">Mặc định (Unspecified)</option>
+            <option value="lax">Lax</option>
+            <option value="strict">Strict</option>
+            <option value="no_restriction">None (cần Secure)</option>
+          </select>
+        </div>
+        <div class="editor-flags-grid">
+          <label class="checkbox-row">
+            <input id="editor-secure" type="checkbox">
+            <span>Secure</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="editor-httponly" type="checkbox">
+            <span>HttpOnly</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="editor-hostonly" type="checkbox">
+            <span>HostOnly</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="editor-session" type="checkbox" checked>
+            <span>Cookie phiên</span>
+          </label>
+        </div>
+        <div id="editor-expiry-wrap" class="hidden">
+          <label class="field-label" for="editor-expiry">Thời điểm hết hạn</label>
+          <input id="editor-expiry" class="text-input" type="datetime-local">
+        </div>
+        <p id="editor-error" class="inline-status error hidden" role="alert"></p>
+        <div class="modal-actions">
+          <button id="editor-cancel" class="btn btn-ghost btn-sm" type="button">Hủy</button>
+          <button id="editor-save" class="btn btn-primary btn-sm" type="submit">Lưu cookie</button>
+        </div>
+      </form>
     </div>
   </div>
 

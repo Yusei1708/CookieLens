@@ -1171,6 +1171,58 @@ body {
   accent-color: var(--primary);
 }
 
+/* Overview controls (scope, sort, + Add) */
+.overview-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 5px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.select-xs {
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.badge-flag {
+  background: var(--surface-alt);
+  color: var(--text-subtle);
+  border: 1px solid var(--border);
+  font-size: 9.5px;
+  padding: 0 5px;
+}
+
+/* Cookie Editor Modal */
+.editor-modal-card {
+  max-width: 396px;
+  max-height: 510px;
+  overflow-y: auto;
+  gap: 8px;
+}
+
+.editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.editor-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.editor-flags-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
 /* Cleanup buttons */
 .cleanup-primary {
   flex-direction: column;

@@ -7,14 +7,17 @@ Chrome extension (Manifest V3) giúp đọc, giải mã, sao chép, phân loại
 
 ## Tính năng chính
 
-1. **Đọc & phân loại tự động (Tab Tổng quan):**
-   - Hỗ trợ cửa sổ thường và Ẩn danh (truyền đúng `storeId`).
-   - Tự gom 4 nhóm theo rule heuristic có thể mở rộng trong `src/categorizer.js`:
-     - **Phiên đăng nhập** (`session`, `sess`, `sid`, `token`, `auth`, `jwt`, `csrf`, `connect.sid`, `phpsessid`…) — luôn được ưu tiên kiểm tra trước để không xóa nhầm.
-     - **Theo dõi/Quảng cáo** (`_ga`, `_gid`, `_gat`, `_fbp`, `_fbc`, `_gcl_`, `utm`, `_tt_`, `_clck`, `_hjid`…).
-     - **Tùy chọn giao diện** (`lang`, `locale`, `theme`, `tz`, `currency`, `consent`…).
+1. **Đọc toàn tên miền & phân loại thông minh (Tab Tổng quan):**
+   - Hỗ trợ cửa sổ thường, Ẩn danh (truyền đúng `storeId`) và cookie phân vùng **CHIPS (`partitionKey`)**.
+   - Xin quyền wildcard theo đúng tên miền gốc của trang đang mở (ví dụ `https://*.facebook.com/*`, `https://*.instagram.com/*`) để không bỏ sót cookie domain cha (`.facebook.com`, `.instagram.com`), vẫn giữ nguyên nguyên tắc không xin sẵn `<all_urls>`.
+   - Chuyển đổi phạm vi đọc (**Toàn tên miền `*.domain`** ↔ **Chỉ URL hiện tại**) và sắp xếp (**Theo nhóm**, **Tên A → Z**, **Bảo mật thấp → cao**, **Kích thước lớn → nhỏ**).
+   - Tự gom 4 nhóm theo rule heuristic phân biệt **first-party / third-party** trong `src/categorizer.js`:
+     - **Phiên đăng nhập** (nhận diện riêng các nền tảng phổ biến: Facebook/Meta `c_user`, `xs`, `datr`, `sb`; Instagram `sessionid`, `ds_user_id`, `mid`, `ig_did`, `rur`; Google/YouTube `SID`, `SAPISID`, `LOGIN_INFO`; TikTok; X; GitHub; LinkedIn; Reddit; Shopee; cùng các mẫu `session`, `token`, `auth`, `jwt`, `csrf`…) — luôn được ưu tiên kiểm tra trước để không xóa nhầm.
+     - **Theo dõi/Quảng cáo** (`_ga`, `_gid`, `_gat`, `_fbp`, `_fbc`, `fr`, `_gcl_`, `utm`, `_tt_`, `_clck`, `_hjid`…; domain mạng xã hội chỉ coi là Tracking khi là bên thứ ba).
+     - **Tùy chọn giao diện** (`lang`, `locale`, `theme`, `tz`, `currency`, `consent`, `wd`…).
      - **Chưa xác định**.
    - Tìm kiếm nhanh theo tên/giá trị (bao gồm giá trị đã giải mã) và lọc theo nhóm.
+   - **Thêm & Sửa cookie trực tiếp** ngay trong popup (`+ Thêm` / nút `Sửa` trên từng cookie), hỗ trợ kiểm tra trước các quy tắc `__Host-`, `__Secure-` và `SameSite=None`.
 2. **Chấm điểm cấu hình bảo mật (`src/security.js`):**
    - Kiểm tra đầy đủ `secure`, `httpOnly`, `sameSite`, `expirationDate`, `hostOnly`/`domain`, `path` và quy chuẩn tiền tố `__Secure-` / `__Host-`.
    - Gắn nhãn 3 mức kèm giải thích tiếng Việt: **Ổn**, **Lưu ý**, **Thiếu cờ quan trọng** và điểm `0–100`.
@@ -22,13 +25,13 @@ Chrome extension (Manifest V3) giúp đọc, giải mã, sao chép, phân loại
    - Chuyển đổi nhanh **Raw ↔ Decoded**, hỗ trợ chuỗi lồng nhau giới hạn độ sâu: URL-decode, Base64 / Base64URL (chuẩn UTF-8), tách header/payload JWT (không xác thực chữ ký), và định dạng đẹp JSON.
    - Nút sao chép nhanh tên, giá trị hoặc cặp `name=value` của từng cookie.
 4. **Sao chép cookie & Dán mở trang (`src/utils.js`, `src/transfer.js`):**
-   - **Chép phiên mở trang (Cookie + URL):** đóng gói cookie kèm đúng địa chỉ trang hiện tại (có sẵn ở nút **Phiên+URL** trong tab **Tổng quan** và đầu tab **Công cụ**).
-   - **Dán cookie & Mở trang web:** dán trực tiếp ngay trong tab **Công cụ** hoặc mở thẳng từ **Tab mới / trang bị hạn chế** qua nút **Dán cookie & Mở trang web**. Tự động nhận diện 5 định dạng (*Gói phiên CookieLens*, *Sao lưu JSON*, *Mảng JSON*, *Netscape cookies.txt* kể cả `#HttpOnly_`, và *HTTP Cookie Header*), xin quyền đích rồi nạp cookie và mở ngay trang web đó.
+   - **Chép phiên mở trang (Cookie + URL):** đóng gói cookie kèm đúng địa chỉ trang hiện tại (có sẵn ở nút **Phiên+URL** trong tab **Tổng quan** và đầu tab **Công cụ**), bảo toàn cả `partitionKey` (CHIPS).
+   - **Dán cookie & Mở trang web:** dán trực tiếp ngay trong tab **Công cụ** hoặc mở thẳng từ **Tab mới / trang bị hạn chế** qua nút **Dán cookie & Mở trang web**. Tự động nhận diện 5 định dạng (*Gói phiên CookieLens*, *Sao lưu JSON*, *Mảng JSON*, *Netscape cookies.txt* kể cả `#HttpOnly_`, và *HTTP Cookie Header*), có tùy chọn **Xóa cookie cũ của trang đích trước khi nạp** để tránh xung đột phiên trên Facebook/Instagram.
    - **Chép nhanh 1 chạm** `name=value` ngay trên đầu mỗi thẻ cookie trong tab **Tổng quan**, kèm 3 định dạng **Header string** (`a=1; b=2`), **JSON**, và **Netscape** (`cookies.txt`).
    - *Lưu ý: Chỉ dùng để kiểm thử cục bộ hoặc chuyển phiên đăng nhập của chính bạn.*
 5. **Cookie Diff — So sánh trước/sau (`src/diff.js`):**
    - Chụp snapshot tạm thời vào `chrome.storage.session` (cô lập theo từng `storeId` và `origin`, tự xóa khi đóng trình duyệt).
-   - Đối chiếu theo khóa `name + domain + path`, phân rõ **Mới tạo**, **Đã bị xóa**, **Đã thay đổi** (chỉ rõ từng cờ/giá trị thay đổi).
+   - Đối chiếu theo khóa `name + domain + path + partitionKey`, phân rõ **Mới tạo**, **Đã bị xóa**, **Đã thay đổi** (chỉ rõ từng cờ/giá trị thay đổi).
 6. **Dọn nhanh & Sao lưu JSON cục bộ (`src/crypto.js`):**
    - Xóa lẻ từng cookie hoặc xóa hàng loạt theo nhóm (nổi bật nút **Xóa toàn bộ cookie Theo dõi** và giữ nguyên nhóm Phiên đăng nhập; luôn có hộp thoại xác nhận nội bộ trước khi xóa).
    - Xuất/Nhập JSON phục vụ kiểm thử website của chính bạn, có cảnh báo bảo mật rõ ràng.

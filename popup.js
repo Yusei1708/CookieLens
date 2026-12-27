@@ -1,6 +1,6 @@
 import {
   buildCookieUrl,
-  buildOriginPattern,
+  buildSiteOriginPatterns,
   formatBytes,
   formatCookiePair,
   formatCookiesAsHeader,
@@ -8,9 +8,11 @@ import {
   formatCookiesAsNetscape,
   formatDateTime,
   getCookieKey,
-  getCookieOriginPattern,
+  getCookieSiteOriginPatterns,
   getCookieSizeBytes,
-  inspectTabUrl
+  inspectTabUrl,
+  isIpOrLocalhost,
+  normalizePartitionKey
 } from "./src/utils.js";
 import { CATEGORIES, CATEGORY_ORDER, categorizeCookie, groupCookiesByCategory } from "./src/categorizer.js";
 import { evaluateCookieSecurity, summarizeSecurity } from "./src/security.js";
@@ -36,12 +38,15 @@ const state = {
   activeTab: "overview",
   filterCategory: "all",
   searchQuery: "",
+  readScope: "domain",
+  sortMode: "category",
   copyScope: "all",
   lastNonPastePanel: "main",
   pasteParsed: null,
   pasteTargetUrlTouched: false,
   pasteMissingOrigins: [],
   pasteCheckSeq: 0,
+  editingCookie: null,
   expandedKey: null,
   viewModes: new Map(), // cookieKey -> "raw" | "decoded"
   snapshot: null,
@@ -85,6 +90,9 @@ const dom = {
   summaryCritical: document.getElementById("summary-critical"),
   searchInput: document.getElementById("search-input"),
   btnClearSearch: document.getElementById("btn-clear-search"),
+  readScope: document.getElementById("read-scope"),
+  sortMode: document.getElementById("sort-mode"),
+  btnAddCookie: document.getElementById("btn-add-cookie"),
   filterPills: document.getElementById("filter-pills"),
   quickCopyCount: document.getElementById("quick-copy-count"),
   btnQuickCopySession: document.getElementById("btn-quick-copy-session"),
@@ -112,6 +120,7 @@ const dom = {
   pasteCookieInput: document.getElementById("paste-cookie-input"),
   pasteTargetUrl: document.getElementById("paste-target-url"),
   pasteOpenNewTab: document.getElementById("paste-open-new-tab"),
+  pasteClearExisting: document.getElementById("paste-clear-existing"),
   pastePermHint: document.getElementById("paste-perm-hint"),
   btnPasteClipboard: document.getElementById("btn-paste-clipboard"),
   btnPasteClear: document.getElementById("btn-paste-clear"),
@@ -138,6 +147,24 @@ const dom = {
   btnToggleImportPw: document.getElementById("btn-toggle-import-pw"),
   btnImportJson: document.getElementById("btn-import-json"),
   importResult: document.getElementById("import-result"),
+
+  editorModal: document.getElementById("cookie-editor-modal"),
+  editorTitle: document.getElementById("editor-title"),
+  editorForm: document.getElementById("editor-form"),
+  editorName: document.getElementById("editor-name"),
+  editorValue: document.getElementById("editor-value"),
+  editorDomain: document.getElementById("editor-domain"),
+  editorPath: document.getElementById("editor-path"),
+  editorSameSite: document.getElementById("editor-same-site"),
+  editorSecure: document.getElementById("editor-secure"),
+  editorHttpOnly: document.getElementById("editor-httponly"),
+  editorHostOnly: document.getElementById("editor-hostonly"),
+  editorSession: document.getElementById("editor-session"),
+  editorExpiryWrap: document.getElementById("editor-expiry-wrap"),
+  editorExpiry: document.getElementById("editor-expiry"),
+  editorError: document.getElementById("editor-error"),
+  editorCancel: document.getElementById("editor-cancel"),
+  editorSave: document.getElementById("editor-save"),
 
   confirmModal: document.getElementById("confirm-modal"),
   confirmTitle: document.getElementById("confirm-title"),
@@ -269,9 +296,57 @@ async function resolveCookieStoreId(tab) {
   return tab.incognito ? "1" : "0";
 }
 
+async function safeGetAllCookies(query) {
+  try {
+    return await chrome.cookies.getAll({ ...query, partitionKey: {} });
+  } catch {
+    return chrome.cookies.getAll(query);
+  }
+}
+
+async function fetchSiteCookies(tabInfo, storeId, scope = "domain") {
+  if (!tabInfo?.supported) return [];
+  const merged = new Map();
+  const addList = (list) => {
+    for (const cookie of list || []) {
+      merged.set(getCookieKey(cookie), cookie);
+    }
+  };
+
+  if (scope === "domain" && tabInfo.registrableDomain) {
+    const [byDomain, byUrl] = await Promise.all([
+      safeGetAllCookies({ domain: tabInfo.registrableDomain, storeId }),
+      safeGetAllCookies({ url: tabInfo.url.href, storeId })
+    ]);
+    addList(byDomain);
+    addList(byUrl);
+  } else {
+    addList(await safeGetAllCookies({ url: tabInfo.url.href, storeId }));
+  }
+
+  return Array.from(merged.values());
+}
+
+async function removeSingleCookie(cookie, storeId) {
+  const details = {
+    url: buildCookieUrl(cookie),
+    name: cookie.name,
+    storeId: cookie.storeId ?? storeId
+  };
+  const pk = normalizePartitionKey(cookie.partitionKey);
+  if (pk) {
+    try {
+      return await chrome.cookies.remove({ ...details, partitionKey: pk });
+    } catch {
+      return chrome.cookies.remove(details);
+    }
+  }
+  return chrome.cookies.remove(details);
+}
+
 function enrichCookie(cookie) {
   const key = getCookieKey(cookie);
-  const categoryInfo = categorizeCookie(cookie);
+  const categoryInfo = categorizeCookie(cookie, { pageDomain: state.tabInfo?.hostname || "" });
   const security = evaluateCookieSecurity(cookie, {
     pageProtocol: state.tabInfo?.protocol || "https:",
     category: categoryInfo.category
@@ -287,23 +362,41 @@ function enrichCookie(cookie) {
   };
 }
 
+function sortEntries(entries) {
+  const mode = state.sortMode;
+  return [...entries].sort((a, b) => {
+    if (mode === "name") {
+      return a.cookie.name.localeCompare(b.cookie.name) || a.cookie.domain.localeCompare(b.cookie.domain);
+    }
+    if (mode === "security") {
+      if (a.security.score !== b.security.score) return a.security.score - b.security.score;
+      return a.cookie.name.localeCompare(b.cookie.name);
+    }
+    if (mode === "size") {
+      if (a.sizeBytes !== b.sizeBytes) return b.sizeBytes - a.sizeBytes;
+      return a.cookie.name.localeCompare(b.cookie.name);
+    }
+    const catDiff = CATEGORY_ORDER.indexOf(a.categoryInfo.category) - CATEGORY_ORDER.indexOf(b.categoryInfo.category);
+    if (catDiff !== 0) return catDiff;
+    return a.cookie.name.localeCompare(b.cookie.name);
+  });
+}
+
+function updateScopeOptionLabel() {
+  const opt = dom.readScope.querySelector('option[value="domain"]');
+  if (!opt || !state.tabInfo?.supported) return;
+  const reg = state.tabInfo.registrableDomain;
+  opt.textContent = isIpOrLocalhost(reg) ? `Tên miền (${reg})` : `Toàn tên miền (*.${reg})`;
+}
+
 async function loadCookiesAndRender() {
   if (!state.tabInfo?.supported) return;
 
-  const cookies = await chrome.cookies.getAll({
-    url: state.tabInfo.url.href,
-    storeId: state.storeId
-  });
+  updateScopeOptionLabel();
+  const cookies = await fetchSiteCookies(state.tabInfo, state.storeId, state.readScope);
 
   state.rawCookies = cookies;
-  state.entries = cookies
-    .map(enrichCookie)
-    .sort((a, b) => {
-      const catDiff = CATEGORY_ORDER.indexOf(a.categoryInfo.category) - CATEGORY_ORDER.indexOf(b.categoryInfo.category);
-      if (catDiff !== 0) return catDiff;
-      return a.cookie.name.localeCompare(b.cookie.name);
-    });
-
+  state.entries = sortEntries(cookies.map(enrichCookie));
   state.grouped = groupCookiesByCategory(state.entries);
   state.snapshot = await loadSnapshot(state.tabInfo.origin, { storeId: state.storeId });
 
@@ -421,10 +514,11 @@ function renderOverview() {
 
   if (state.entries.length === 0) {
     dom.cookieList.append(
-      el("div", {
-        className: "empty-box",
-        text: "Không tìm thấy cookie nào trên địa chỉ này."
-      })
+      el("div", { className: "empty-box" }, [
+        el("strong", { text: "Không tìm thấy cookie nào cho trang này." }),
+        el("br"),
+        "Thử chuyển phạm vi sang \"Toàn tên miền\", bấm nút Làm mới (↻), hoặc kiểm tra xem bạn đã đăng nhập trên cửa sổ này chưa."
+      ])
     );
     return;
   }
@@ -448,10 +542,22 @@ function buildCookieCard(entry) {
   const { key, cookie, categoryInfo, security, decoded, sizeBytes } = entry;
   const isExpanded = state.expandedKey === key;
   const currentMode = state.viewModes.get(key) ?? (decoded.changed ? "decoded" : "raw");
+  const partitionKey = normalizePartitionKey(cookie.partitionKey);
 
   const card = el("article", {
     className: `cookie-card${isExpanded ? " expanded" : ""}`
   });
+
+  const badgeNodes = [
+    el("span", { className: `badge badge-cat-${categoryInfo.category}`, text: categoryInfo.shortLabel }),
+    el("span", { className: `badge badge-sec-${security.level}`, text: security.label })
+  ];
+  if (security.attributes.httpOnly) {
+    badgeNodes.push(el("span", { className: "badge badge-flag", text: "HttpOnly" }));
+  }
+  if (partitionKey) {
+    badgeNodes.push(el("span", { className: "badge badge-flag", text: "CHIPS" }));
+  }
 
   const expandBtn = el(
     "button",
@@ -469,10 +575,7 @@ function buildCookieCard(entry) {
         el("span", { className: "cookie-chevron", text: isExpanded ? "▲" : "▼" })
       ]),
       el("div", { className: "cookie-meta-row" }, [
-        el("div", { className: "badge-group" }, [
-          el("span", { className: `badge badge-cat-${categoryInfo.category}`, text: categoryInfo.shortLabel }),
-          el("span", { className: `badge badge-sec-${security.level}`, text: security.label })
-        ]),
+        el("div", { className: "badge-group" }, badgeNodes),
         el("span", { className: "cookie-domain-mini", text: cookie.domain, attrs: { title: cookie.domain } })
       ])
     ]
@@ -512,6 +615,13 @@ function buildCookieCard(entry) {
     ["SameSite", security.attributes.sameSiteLabel],
     ["Kích thước", formatBytes(sizeBytes)]
   ];
+  if (partitionKey) {
+    attrItems.push([
+      "PartitionKey (CHIPS)",
+      `${partitionKey.topLevelSite}${partitionKey.hasCrossSiteAncestor ? " (cross-site)" : ""}`,
+      true
+    ]);
+  }
 
   const issueNodes = security.issues.length > 0
     ? security.issues.map((issue) =>
@@ -578,6 +688,12 @@ function buildCookieCard(entry) {
           text: "Sao chép name=value",
           attrs: { type: "button" },
           onClick: () => copyText(formatCookiePair(cookie), `cặp ${cookie.name}=value`)
+        }),
+        el("button", {
+          className: "btn btn-secondary btn-sm",
+          text: "Sửa",
+          attrs: { type: "button" },
+          onClick: () => openCookieEditor(cookie)
         })
       ]),
       el("button", {
@@ -728,10 +844,12 @@ async function checkPastePermissions(targetUrl, cookies) {
     return;
   }
 
-  const originSet = new Set([buildOriginPattern(targetInfo.url)]);
+  const originSet = new Set(buildSiteOriginPatterns(targetInfo.url));
   for (const cookie of cookies) {
     if (cookie.domain) {
-      originSet.add(getCookieOriginPattern(cookie));
+      for (const pat of getCookieSiteOriginPatterns(cookie)) {
+        originSet.add(pat);
+      }
     }
   }
 
@@ -874,9 +992,24 @@ function handleApplyPastedCookiesAndOpen() {
 
   const executeApplyAndOpen = async () => {
     dom.btnApplyAndOpen.disabled = true;
+
+    let clearedCount = 0;
+    if (dom.pasteClearExisting.checked) {
+      const existing = await fetchSiteCookies(targetInfo, state.storeId, "domain");
+      for (const oldCookie of existing) {
+        try {
+          const removed = await removeSingleCookie(oldCookie, state.storeId);
+          if (removed) clearedCount++;
+        } catch {
+          // Continue clearing remaining cookies best-effort
+        }
+      }
+    }
+
     let restored = 0;
     let skippedExpired = 0;
     let failed = 0;
+    const errorNotes = [];
 
     for (const cookie of cookiesToApply) {
       const prepared = buildSetCookieDetails(cookie, state.storeId);
@@ -890,23 +1023,32 @@ function handleApplyPastedCookiesAndOpen() {
           restored++;
         } else {
           failed++;
+          if (errorNotes.length < 2) {
+            errorNotes.push(`${cookie.name}: trình duyệt từ chối ghi cookie`);
+          }
         }
-      } catch {
+      } catch (err) {
         failed++;
+        if (errorNotes.length < 2) {
+          errorNotes.push(`${cookie.name}: ${err?.message || "lỗi"}`);
+        }
       }
     }
 
-    const parts = [`Đã nạp ${restored}/${cookiesToApply.length} cookie`];
+    const parts = [];
+    if (clearedCount > 0) parts.push(`Đã dọn ${clearedCount} cookie cũ`);
+    parts.push(`Đã nạp ${restored}/${cookiesToApply.length} cookie`);
     if (skippedExpired > 0) parts.push(`bỏ qua ${skippedExpired} hết hạn`);
     if (failed > 0) parts.push(`${failed} lỗi`);
+    const summaryText = errorNotes.length > 0 ? `${parts.join(" • ")} (${errorNotes.join("; ")})` : parts.join(" • ");
 
     if (restored === 0 && skippedExpired === 0 && failed > 0) {
-      setInlineStatus(dom.pasteResult, parts.join(" • "), "error");
+      setInlineStatus(dom.pasteResult, summaryText, "error");
       dom.btnApplyAndOpen.disabled = false;
       return;
     }
 
-    setInlineStatus(dom.pasteResult, `${parts.join(" • ")} — đang mở trang...`, failed > 0 ? "error" : "success");
+    setInlineStatus(dom.pasteResult, `${summaryText} — đang mở trang...`, failed > 0 ? "error" : "success");
 
     try {
       if (dom.pasteOpenNewTab.checked || !state.tab?.id) {
@@ -945,6 +1087,168 @@ function handleApplyPastedCookiesAndOpen() {
   executeApplyAndOpen();
 }
 
+function toDateTimeLocalValue(epochSeconds) {
+  const date = new Date(epochSeconds * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function syncEditorExpiryVisibility() {
+  const isSession = dom.editorSession.checked;
+  dom.editorExpiryWrap.classList.toggle("hidden", isSession);
+  dom.editorExpiry.disabled = isSession;
+}
+
+function openCookieEditor(existingCookie = null) {
+  state.editingCookie = existingCookie;
+  hideInlineStatus(dom.editorError);
+
+  if (existingCookie) {
+    dom.editorTitle.textContent = `Sửa cookie: ${existingCookie.name}`;
+    dom.editorName.value = existingCookie.name || "";
+    dom.editorValue.value = existingCookie.value || "";
+    dom.editorDomain.value = existingCookie.domain || "";
+    dom.editorPath.value = existingCookie.path || "/";
+    dom.editorSameSite.value = existingCookie.sameSite || "unspecified";
+    dom.editorSecure.checked = Boolean(existingCookie.secure);
+    dom.editorHttpOnly.checked = Boolean(existingCookie.httpOnly);
+    dom.editorHostOnly.checked = Boolean(existingCookie.hostOnly);
+    const hasExp =
+      !existingCookie.session &&
+      typeof existingCookie.expirationDate === "number" &&
+      Number.isFinite(existingCookie.expirationDate);
+    dom.editorSession.checked = !hasExp;
+    dom.editorExpiry.value = hasExp
+      ? toDateTimeLocalValue(existingCookie.expirationDate)
+      : toDateTimeLocalValue(Math.floor(Date.now() / 1000) + 7 * 86400);
+  } else {
+    dom.editorTitle.textContent = "Thêm cookie mới";
+    dom.editorName.value = "";
+    dom.editorValue.value = "";
+    dom.editorDomain.value = state.tabInfo?.hostname || "";
+    dom.editorPath.value = "/";
+    dom.editorSameSite.value = "lax";
+    dom.editorSecure.checked = state.tabInfo?.protocol === "https:";
+    dom.editorHttpOnly.checked = false;
+    dom.editorHostOnly.checked = true;
+    dom.editorSession.checked = true;
+    dom.editorExpiry.value = toDateTimeLocalValue(Math.floor(Date.now() / 1000) + 7 * 86400);
+  }
+
+  syncEditorExpiryVisibility();
+  dom.editorModal.classList.remove("hidden");
+  dom.editorName.focus();
+}
+
+function closeCookieEditor() {
+  dom.editorModal.classList.add("hidden");
+  state.editingCookie = null;
+  hideInlineStatus(dom.editorError);
+}
+
+async function handleSaveCookieEditor(event) {
+  event.preventDefault();
+  hideInlineStatus(dom.editorError);
+
+  const name = dom.editorName.value.trim();
+  const value = dom.editorValue.value;
+  const domain = dom.editorDomain.value.trim();
+  const rawPath = dom.editorPath.value.trim() || "/";
+  const path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  const sameSite = dom.editorSameSite.value;
+  const secure = dom.editorSecure.checked;
+  const httpOnly = dom.editorHttpOnly.checked;
+  const hostOnly = dom.editorHostOnly.checked;
+  const session = dom.editorSession.checked;
+
+  if (!name) {
+    setInlineStatus(dom.editorError, "Vui lòng nhập tên cookie.", "error");
+    return;
+  }
+  if (!domain) {
+    setInlineStatus(dom.editorError, "Vui lòng nhập domain cho cookie.", "error");
+    return;
+  }
+  if (sameSite === "no_restriction" && !secure) {
+    setInlineStatus(dom.editorError, "SameSite=None bắt buộc phải bật cờ Secure.", "error");
+    return;
+  }
+  if (name.startsWith("__Host-") && (!secure || !hostOnly || path !== "/")) {
+    setInlineStatus(dom.editorError, "Tiền tố __Host- bắt buộc bật Secure, HostOnly và Path=\"/\".", "error");
+    return;
+  }
+  if (name.startsWith("__Secure-") && !secure) {
+    setInlineStatus(dom.editorError, "Tiền tố __Secure- bắt buộc phải bật cờ Secure.", "error");
+    return;
+  }
+
+  const nextCookie = {
+    name,
+    value,
+    domain,
+    path,
+    sameSite,
+    secure,
+    httpOnly,
+    hostOnly,
+    session
+  };
+
+  if (!session) {
+    const parsedMs = Date.parse(dom.editorExpiry.value);
+    if (Number.isNaN(parsedMs) || parsedMs <= Date.now()) {
+      setInlineStatus(dom.editorError, "Vui lòng chọn thời điểm hết hạn ở tương lai.", "error");
+      return;
+    }
+    nextCookie.expirationDate = Math.floor(parsedMs / 1000);
+  }
+
+  const oldCookie = state.editingCookie;
+  if (oldCookie?.partitionKey) {
+    nextCookie.partitionKey = normalizePartitionKey(oldCookie.partitionKey);
+  }
+
+  const originsNeeded = getCookieSiteOriginPatterns(nextCookie);
+  if (oldCookie) originsNeeded.push(...getCookieSiteOriginPatterns(oldCookie));
+  const granted = await ensureOriginsPermission(originsNeeded);
+  if (!granted) {
+    setInlineStatus(dom.editorError, "Chưa được cấp quyền ghi cookie cho domain này.", "error");
+    return;
+  }
+
+  const prepared = buildSetCookieDetails(nextCookie, state.storeId);
+  if (prepared.expired) {
+    setInlineStatus(dom.editorError, "Thời điểm hết hạn đã qua.", "error");
+    return;
+  }
+
+  try {
+    if (
+      oldCookie &&
+      (oldCookie.name !== nextCookie.name ||
+        oldCookie.domain !== nextCookie.domain ||
+        oldCookie.path !== nextCookie.path ||
+        Boolean(oldCookie.hostOnly) !== Boolean(nextCookie.hostOnly))
+    ) {
+      await removeSingleCookie(oldCookie, state.storeId);
+    }
+
+    const saved = await chrome.cookies.set(prepared.details);
+    if (!saved) {
+      setInlineStatus(dom.editorError, "Trình duyệt từ chối lưu cookie này (kiểm tra lại domain/cờ).", "error");
+      return;
+    }
+  } catch (err) {
+    setInlineStatus(dom.editorError, `Không thể lưu cookie: ${err?.message || "lỗi"}`, "error");
+    return;
+  }
+
+  closeCookieEditor();
+  showToast(oldCookie ? `Đã cập nhật "${name}"` : `Đã thêm cookie "${name}"`);
+  await loadCookiesAndRender();
+}
+
 function switchTab(tabId) {
   state.activeTab = tabId;
   for (const btn of dom.tabButtons) {
@@ -961,8 +1265,10 @@ function switchTab(tabId) {
 async function removeCookiesBatch(cookies, description) {
   if (!cookies || cookies.length === 0) return;
 
-  // Request missing origin patterns (e.g. parent domain or http:// cookie) directly from user click gesture
-  const originsNeeded = cookies.map(getCookieOriginPattern);
+  const originsNeeded = [];
+  for (const cookie of cookies) {
+    originsNeeded.push(...getCookieSiteOriginPatterns(cookie));
+  }
   const granted = await ensureOriginsPermission(originsNeeded);
   if (!granted) {
     showToast("Chưa được cấp quyền để xóa một số cookie");
@@ -974,12 +1280,7 @@ async function removeCookiesBatch(cookies, description) {
 
   for (const cookie of cookies) {
     try {
-      const url = buildCookieUrl(cookie);
-      const result = await chrome.cookies.remove({
-        url,
-        name: cookie.name,
-        storeId: cookie.storeId ?? state.storeId
-      });
+      const result = await removeSingleCookie(cookie, state.storeId);
       if (result) {
         removed++;
       } else {
@@ -1125,8 +1426,11 @@ async function handleImportRestore() {
     return;
   }
 
-  // Request permission for any target cookie origins missing from current grant
-  const targetOrigins = cookiesToRestore.map(getCookieOriginPattern);
+  // Request permission for any target cookie registrable domains missing from current grant
+  const targetOrigins = [];
+  for (const cookie of cookiesToRestore) {
+    targetOrigins.push(...getCookieSiteOriginPatterns(cookie));
+  }
   const granted = await ensureOriginsPermission(targetOrigins);
   if (!granted) {
     setInlineStatus(dom.importResult, "Chưa được cấp quyền ghi cookie cho các tên miền trong tệp.", "error");
@@ -1176,8 +1480,9 @@ function bindEvents() {
       await init();
       return;
     }
-    const hasPerm = await chrome.permissions.contains({ origins: [state.tabInfo.originPattern] });
+    const hasPerm = await chrome.permissions.contains({ origins: state.tabInfo.siteOriginPatterns });
     if (!hasPerm) {
+      dom.permissionOriginBox.textContent = state.tabInfo.siteOriginPatterns.join("  •  ");
       showPanel("permission");
       return;
     }
@@ -1187,9 +1492,9 @@ function bindEvents() {
 
   // IMPORTANT: Call chrome.permissions.request synchronously inside the click handler (no prior await)
   dom.btnRequestPermission.addEventListener("click", () => {
-    if (!state.tabInfo?.originPattern) return;
+    if (!state.tabInfo?.siteOriginPatterns?.length) return;
     hideInlineStatus(dom.permissionStatus);
-    chrome.permissions.request({ origins: [state.tabInfo.originPattern] }, async (granted) => {
+    chrome.permissions.request({ origins: state.tabInfo.siteOriginPatterns }, async (granted) => {
       if (chrome.runtime.lastError) {
         setInlineStatus(dom.permissionStatus, `Không thể xin quyền: ${chrome.runtime.lastError.message}`, "error");
         return;
@@ -1219,11 +1524,19 @@ function bindEvents() {
     dom.searchInput.focus();
   });
 
+  dom.readScope.addEventListener("change", async () => {
+    state.readScope = dom.readScope.value;
+    await loadCookiesAndRender();
+  });
+  dom.sortMode.addEventListener("change", () => {
+    state.sortMode = dom.sortMode.value;
+    state.entries = sortEntries(state.entries);
+    renderOverview();
+  });
+  dom.btnAddCookie.addEventListener("click", () => openCookieEditor(null));
+
   dom.btnCaptureSnapshot.addEventListener("click", async () => {
-    const latest = await chrome.cookies.getAll({
-      url: state.tabInfo.url.href,
-      storeId: state.storeId
-    });
+    const latest = await fetchSiteCookies(state.tabInfo, state.storeId, state.readScope);
     state.snapshot = await saveSnapshot(state.tabInfo.origin, latest, { storeId: state.storeId });
     state.lastDiff = null;
     renderDiffTab();
@@ -1232,10 +1545,7 @@ function bindEvents() {
 
   dom.btnCompareSnapshot.addEventListener("click", async () => {
     if (!state.snapshot) return;
-    const latest = await chrome.cookies.getAll({
-      url: state.tabInfo.url.href,
-      storeId: state.storeId
-    });
+    const latest = await fetchSiteCookies(state.tabInfo, state.storeId, state.readScope);
     state.lastDiff = diffSnapshots(state.snapshot, latest);
     await loadCookiesAndRender();
     showToast("Đã cập nhật kết quả so sánh");
@@ -1311,6 +1621,13 @@ function bindEvents() {
   dom.importFile.addEventListener("change", handleImportFileSelection);
   dom.btnImportJson.addEventListener("click", handleImportRestore);
 
+  dom.editorSession.addEventListener("change", syncEditorExpiryVisibility);
+  dom.editorCancel.addEventListener("click", closeCookieEditor);
+  dom.editorForm.addEventListener("submit", handleSaveCookieEditor);
+  dom.editorModal.addEventListener("click", (event) => {
+    if (event.target === dom.editorModal) closeCookieEditor();
+  });
+
   dom.confirmCancel.addEventListener("click", closeConfirmModal);
   dom.confirmOk.addEventListener("click", async () => {
     const fn = state.confirmAction;
@@ -1323,7 +1640,10 @@ function bindEvents() {
     if (event.target === dom.confirmModal) closeConfirmModal();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !dom.confirmModal.classList.contains("hidden")) {
+    if (event.key !== "Escape") return;
+    if (!dom.editorModal.classList.contains("hidden")) {
+      closeCookieEditor();
+    } else if (!dom.confirmModal.classList.contains("hidden")) {
       closeConfirmModal();
     }
   });
@@ -1352,10 +1672,11 @@ async function init() {
 
     dom.activeOrigin.textContent = info.origin;
     dom.activeOrigin.title = info.origin;
+    updateScopeOptionLabel();
 
-    const hasPerm = await chrome.permissions.contains({ origins: [info.originPattern] });
+    const hasPerm = await chrome.permissions.contains({ origins: info.siteOriginPatterns });
     if (!hasPerm) {
-      dom.permissionOriginBox.textContent = info.originPattern;
+      dom.permissionOriginBox.textContent = info.siteOriginPatterns.join("  •  ");
       hideInlineStatus(dom.permissionStatus);
       showPanel("permission");
       return;
