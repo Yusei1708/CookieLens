@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildCookieUrl,
   buildOriginPattern,
+  buildSiteOriginPatterns,
   formatCookiePair,
   formatCookiesAsHeader,
   formatCookiesAsJson,
@@ -11,7 +12,10 @@ import {
   formatSameSite,
   getCookieKey,
   getCookieOriginPattern,
-  inspectTabUrl
+  getCookieSiteOriginPatterns,
+  getRegistrableDomain,
+  inspectTabUrl,
+  normalizePartitionKey
 } from "../src/utils.js";
 
 test("inspectTabUrl supports valid http and https pages and strips port from originPattern", () => {
@@ -168,5 +172,66 @@ test("formatCookiesAsNetscape produces valid 7-column output and sanitizes tabs/
   const cols2 = lines[3].split("\t");
   assert.equal(cols2.length, 7);
   assert.deepEqual(cols2, [".example.com", "TRUE", "/sub", "FALSE", "1900000000", "_ga", "GA1.1.1.2"]);
+});
+
+test("getRegistrableDomain handles subdomains, multi-part suffixes, IPs, and localhost", () => {
+  assert.equal(getRegistrableDomain("www.facebook.com"), "facebook.com");
+  assert.equal(getRegistrableDomain("m.instagram.com"), "instagram.com");
+  assert.equal(getRegistrableDomain(".facebook.com"), "facebook.com");
+  assert.equal(getRegistrableDomain("shop.example.com.vn"), "example.com.vn");
+  assert.equal(getRegistrableDomain("www.bbc.co.uk"), "bbc.co.uk");
+  assert.equal(getRegistrableDomain("localhost"), "localhost");
+  assert.equal(getRegistrableDomain("127.0.0.1"), "127.0.0.1");
+  assert.equal(getRegistrableDomain("[::1]"), "[::1]");
+});
+
+test("buildSiteOriginPatterns and getCookieSiteOriginPatterns generate wildcard patterns for registrable domains", () => {
+  assert.deepEqual(buildSiteOriginPatterns("https://www.facebook.com/home"), [
+    "https://*.facebook.com/*",
+    "http://*.facebook.com/*"
+  ]);
+  assert.deepEqual(buildSiteOriginPatterns("http://localhost:3000/app"), [
+    "https://localhost/*",
+    "http://localhost/*"
+  ]);
+  assert.deepEqual(buildSiteOriginPatterns("http://127.0.0.1:8080/"), [
+    "https://127.0.0.1/*",
+    "http://127.0.0.1/*"
+  ]);
+
+  const tabInfo = inspectTabUrl("https://www.instagram.com/explore/");
+  assert.equal(tabInfo.registrableDomain, "instagram.com");
+  assert.deepEqual(tabInfo.siteOriginPatterns, [
+    "https://*.instagram.com/*",
+    "http://*.instagram.com/*"
+  ]);
+
+  assert.deepEqual(getCookieSiteOriginPatterns({ domain: ".facebook.com", secure: true }), [
+    "https://*.facebook.com/*",
+    "http://*.facebook.com/*"
+  ]);
+  assert.deepEqual(getCookieSiteOriginPatterns({ domain: "localhost", secure: false }), [
+    "http://localhost/*"
+  ]);
+});
+
+test("getCookieKey distinguishes CHIPS partitioned cookies from unpartitioned cookies", () => {
+  const unpart = getCookieKey({ name: "c", domain: ".facebook.com", path: "/" });
+  const part1 = getCookieKey({
+    name: "c",
+    domain: ".facebook.com",
+    path: "/",
+    partitionKey: { topLevelSite: "https://example.com", hasCrossSiteAncestor: true }
+  });
+  const part2 = getCookieKey({
+    name: "c",
+    domain: ".facebook.com",
+    path: "/",
+    partitionKey: { topLevelSite: "https://example.com", hasCrossSiteAncestor: false }
+  });
+  assert.notEqual(unpart, part1);
+  assert.notEqual(part1, part2);
+  assert.equal(normalizePartitionKey(null), undefined);
+  assert.equal(normalizePartitionKey({}), undefined);
 });
 

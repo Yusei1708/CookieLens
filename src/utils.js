@@ -27,6 +27,64 @@ const SAME_SITE_LABELS = {
 
 const utf8Encoder = new TextEncoder();
 
+const MULTI_PART_PUBLIC_SUFFIXES = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk",
+  "com.vn", "net.vn", "org.vn", "edu.vn", "gov.vn", "ac.vn", "biz.vn", "info.vn",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au",
+  "co.jp", "ne.jp", "or.jp", "go.jp", "ac.jp",
+  "com.sg", "org.sg", "edu.sg", "gov.sg",
+  "com.tw", "org.tw", "edu.tw", "gov.tw",
+  "co.kr", "or.kr", "go.kr",
+  "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+  "com.hk", "com.br", "org.br", "gov.br",
+  "co.in", "org.in", "gov.in",
+  "co.nz", "co.id", "com.my", "com.ph", "co.th", "com.mx", "com.tr", "co.za",
+  "github.io", "pages.dev", "vercel.app", "netlify.app", "web.app", "firebaseapp.com", "appspot.com"
+]);
+
+const IPV4_PATTERN = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/**
+ * Checks whether a hostname is an IP address or localhost/single-label host.
+ *
+ * @param {string} hostname
+ * @returns {boolean}
+ */
+export function isIpOrLocalhost(hostname) {
+  const clean = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!clean) return false;
+  if (clean.includes(":")) return true; // IPv6
+  if (IPV4_PATTERN.test(clean)) return true;
+  if (!clean.includes(".")) return true; // localhost or intranet single-label host
+  return false;
+}
+
+/**
+ * Computes the registrable domain (eTLD+1 approximation) so wildcard origin
+ * permissions like `https://*.facebook.com/*` cover `.facebook.com`,
+ * `www.facebook.com`, `m.facebook.com`, etc. without matching public suffixes.
+ *
+ * @param {string} hostname
+ * @returns {string}
+ */
+export function getRegistrableDomain(hostname) {
+  const clean = String(hostname || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+|\.+$/g, "");
+  if (!clean) return "";
+  if (isIpOrLocalhost(clean)) return clean;
+
+  const parts = clean.split(".").filter(Boolean);
+  if (parts.length <= 2) return parts.join(".");
+
+  const lastTwo = parts.slice(-2).join(".");
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join(".");
+  }
+  return lastTwo;
+}
+
 /**
  * Normalizes a URL or URL string into a Chrome optional_host_permissions match pattern
  * without port numbers (Chrome rejects ports in permissions.contains/request).
@@ -43,6 +101,27 @@ export function buildOriginPattern(urlOrString) {
 }
 
 /**
+ * Builds wildcard match patterns covering a site's registrable domain across
+ * subdomains and both HTTP/HTTPS schemes (e.g. `https://*.facebook.com/*`
+ * and `http://*.facebook.com/*`) so Chrome returns parent-domain cookies.
+ *
+ * @param {string|URL} urlOrString
+ * @returns {Array<string>}
+ */
+export function buildSiteOriginPatterns(urlOrString) {
+  const url = urlOrString instanceof URL ? urlOrString : new URL(String(urlOrString));
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`Giao thức không được hỗ trợ cho match pattern: ${url.protocol}`);
+  }
+  const host = url.hostname.toLowerCase();
+  if (isIpOrLocalhost(host)) {
+    return [`https://${host}/*`, `http://${host}/*`];
+  }
+  const reg = getRegistrableDomain(host);
+  return [`https://*.${reg}/*`, `http://*.${reg}/*`];
+}
+
+/**
  * Inspects an active tab URL and reports whether CookieLens can inspect its cookies.
  *
  * @param {string|undefined|null} rawUrl
@@ -52,6 +131,8 @@ export function buildOriginPattern(urlOrString) {
  *   url?: URL,
  *   origin?: string,
  *   originPattern?: string,
+ *   registrableDomain?: string,
+ *   siteOriginPatterns?: Array<string>,
  *   protocol?: string,
  *   hostname?: string
  * }}
@@ -111,6 +192,8 @@ export function inspectTabUrl(rawUrl) {
     url: parsed,
     origin: parsed.origin,
     originPattern: buildOriginPattern(parsed),
+    registrableDomain: getRegistrableDomain(parsed.hostname),
+    siteOriginPatterns: buildSiteOriginPatterns(parsed),
     protocol: parsed.protocol,
     hostname: parsed.hostname
   };
@@ -135,6 +218,23 @@ export function normalizeCookieDomain(domain) {
 export function normalizeCookiePath(cookiePath) {
   const value = String(cookiePath || "/");
   return value.startsWith("/") ? value : `/${value}`;
+}
+
+/**
+ * Normalizes a CHIPS CookiePartitionKey object, or returns undefined if unpartitioned.
+ *
+ * @param {object|undefined|null} partitionKey
+ * @returns {{ topLevelSite: string, hasCrossSiteAncestor?: boolean } | undefined}
+ */
+export function normalizePartitionKey(partitionKey) {
+  if (!partitionKey || typeof partitionKey !== "object") return undefined;
+  const topLevelSite = typeof partitionKey.topLevelSite === "string" ? partitionKey.topLevelSite.trim() : "";
+  if (!topLevelSite) return undefined;
+  const normalized = { topLevelSite };
+  if (partitionKey.hasCrossSiteAncestor !== undefined) {
+    normalized.hasCrossSiteAncestor = Boolean(partitionKey.hasCrossSiteAncestor);
+  }
+  return normalized;
 }
 
 /**
@@ -163,13 +263,33 @@ export function getCookieOriginPattern(cookie) {
 }
 
 /**
- * Collision-free composite identifier matching (name + domain + path).
+ * Builds wildcard match patterns for a cookie's registrable domain across HTTP/HTTPS.
  *
- * @param {{ name?: string, domain?: string, path?: string }} cookie
+ * @param {{ domain?: string, secure?: boolean }} cookie
+ * @returns {Array<string>}
+ */
+export function getCookieSiteOriginPatterns(cookie) {
+  const host = normalizeCookieDomain(cookie?.domain).toLowerCase();
+  if (!host) return [];
+  const scheme = cookie && cookie.secure ? "https://" : "http://";
+  if (isIpOrLocalhost(host)) {
+    return [`${scheme}${host}/*`];
+  }
+  const reg = getRegistrableDomain(host);
+  return [`https://*.${reg}/*`, `http://*.${reg}/*`];
+}
+
+/**
+ * Collision-free composite identifier matching (name + domain + path + partitionKey).
+ *
+ * @param {{ name?: string, domain?: string, path?: string, partitionKey?: object }} cookie
  * @returns {string}
  */
 export function getCookieKey(cookie) {
-  return `${String(cookie?.name ?? "")}\u0000${String(cookie?.domain ?? "")}\u0000${normalizeCookiePath(cookie?.path)}`;
+  const base = `${String(cookie?.name ?? "")}\u0000${String(cookie?.domain ?? "")}\u0000${normalizeCookiePath(cookie?.path)}`;
+  const pk = normalizePartitionKey(cookie?.partitionKey);
+  if (!pk) return base;
+  return `${base}\u0000pk:${pk.topLevelSite}:${pk.hasCrossSiteAncestor ? "1" : "0"}`;
 }
 
 /**
@@ -304,6 +424,10 @@ export function formatCookiesAsJson(cookies) {
     };
     if (!isSession && typeof cookie?.expirationDate === "number" && Number.isFinite(cookie.expirationDate)) {
       entry.expirationDate = cookie.expirationDate;
+    }
+    const pk = normalizePartitionKey(cookie?.partitionKey);
+    if (pk) {
+      entry.partitionKey = pk;
     }
     return entry;
   });

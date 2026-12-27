@@ -149,3 +149,28 @@ test("inferTargetUrlFromCookies uses http for insecure localhost and https other
     "https://example.com/"
   );
 });
+
+test("session bundle preserves CHIPS partitionKey across copy and paste", () => {
+  const bundleText = formatCookiesAsSessionBundle({
+    url: "https://www.facebook.com/",
+    cookies: [
+      {
+        name: "c_user",
+        value: "10001",
+        domain: ".facebook.com",
+        path: "/",
+        secure: true,
+        httpOnly: false,
+        sameSite: "no_restriction",
+        hostOnly: false,
+        session: true,
+        partitionKey: { topLevelSite: "https://facebook.com", hasCrossSiteAncestor: false }
+      }
+    ]
+  });
+  const parsed = parsePastedCookies(bundleText);
+  assert.deepEqual(parsed.cookies[0].partitionKey, {
+    topLevelSite: "https://facebook.com",
+    hasCrossSiteAncestor: false
+  });
+});

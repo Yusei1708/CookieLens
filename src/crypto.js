@@ -2,7 +2,7 @@
  * Local JSON backup packaging and Web Crypto API encryption/decryption.
  * Uses PBKDF2 (SHA-256, 310,000 iterations, random 16-byte salt) + AES-GCM (256-bit, random 12-byte IV).
  */
-import { buildCookieUrl, normalizeCookiePath } from "./utils.js";
+import { buildCookieUrl, normalizeCookiePath, normalizePartitionKey } from "./utils.js";
 
 export const BACKUP_FORMAT = "cookielens-backup";
 export const BACKUP_VERSION = 1;
@@ -97,6 +97,11 @@ export function serializeCookieForBackup(cookie) {
     Number.isFinite(cookie.expirationDate)
   ) {
     entry.expirationDate = cookie.expirationDate;
+  }
+
+  const pk = normalizePartitionKey(cookie?.partitionKey);
+  if (pk) {
+    entry.partitionKey = pk;
   }
 
   return entry;
@@ -299,26 +304,36 @@ export function buildSetCookieDetails(cookie, storeId, nowMs = Date.now()) {
     return { expired: true };
   }
 
+  const isHostPrefix = typeof cookie.name === "string" && cookie.name.startsWith("__Host-");
+  const secure = isHostPrefix ? true : Boolean(cookie.secure);
+  const path = isHostPrefix ? "/" : normalizeCookiePath(cookie.path);
+
   const details = {
-    url: buildCookieUrl(cookie),
+    url: buildCookieUrl({ ...cookie, secure, path }),
     name: cookie.name,
     value: cookie.value,
-    path: normalizeCookiePath(cookie.path),
-    secure: Boolean(cookie.secure),
+    path,
+    secure,
     httpOnly: Boolean(cookie.httpOnly)
   };
 
   if (VALID_SAME_SITE.has(cookie.sameSite)) {
-    details.sameSite = cookie.sameSite;
+    // Chrome rejects SameSite=None without Secure; downgrade safely to unspecified
+    details.sameSite = cookie.sameSite === "no_restriction" && !secure ? "unspecified" : cookie.sameSite;
   }
 
-  // Critical: only pass domain for domain cookies; hostOnly cookies must omit domain
-  if (!cookie.hostOnly && cookie.domain) {
+  // Critical: only pass domain for domain cookies; hostOnly and __Host- cookies must omit domain
+  if (!isHostPrefix && !cookie.hostOnly && cookie.domain) {
     details.domain = cookie.domain;
   }
 
   if (isPersistent) {
     details.expirationDate = cookie.expirationDate;
+  }
+
+  const pk = normalizePartitionKey(cookie.partitionKey);
+  if (pk) {
+    details.partitionKey = pk;
   }
 
   if (storeId !== undefined && storeId !== null) {

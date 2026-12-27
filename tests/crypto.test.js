@@ -97,3 +97,49 @@ test("buildSetCookieDetails omits domain for hostOnly cookies and skips expired 
   );
   assert.equal(expiredRes.expired, true);
 });
+
+test("buildSetCookieDetails preserves partitionKey and normalizes SameSite=None and __Host-", () => {
+  const nowMs = Date.UTC(2026, 0, 1);
+  const partitioned = buildSetCookieDetails(
+    {
+      name: "__Host-auth",
+      value: "v1",
+      domain: ".example.com",
+      path: "/sub",
+      secure: false,
+      httpOnly: true,
+      sameSite: "no_restriction",
+      hostOnly: false,
+      session: true,
+      partitionKey: { topLevelSite: "https://example.com", hasCrossSiteAncestor: false }
+    },
+    "0",
+    nowMs
+  );
+  assert.equal(partitioned.expired, false);
+  assert.equal(partitioned.details.secure, true);
+  assert.equal(partitioned.details.path, "/");
+  assert.equal(partitioned.details.url, "https://example.com/");
+  assert.equal("domain" in partitioned.details, false);
+  assert.deepEqual(partitioned.details.partitionKey, {
+    topLevelSite: "https://example.com",
+    hasCrossSiteAncestor: false
+  });
+
+  const unsafeNone = buildSetCookieDetails(
+    {
+      name: "legacy",
+      value: "1",
+      domain: "example.com",
+      path: "/",
+      secure: false,
+      httpOnly: false,
+      sameSite: "no_restriction",
+      hostOnly: true,
+      session: true
+    },
+    "0",
+    nowMs
+  );
+  assert.equal(unsafeNone.details.sameSite, "unspecified");
+});

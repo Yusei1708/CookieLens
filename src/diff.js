@@ -2,7 +2,7 @@
  * Ephemeral Cookie Diff engine backed by chrome.storage.session.
  * Snapshots are isolated per (storeId, origin) so Incognito and regular tabs never mix.
  */
-import { formatExpiration, formatSameSite, getCookieKey, normalizeCookiePath } from "./utils.js";
+import { formatExpiration, formatSameSite, getCookieKey, normalizeCookiePath, normalizePartitionKey } from "./utils.js";
 
 export const SNAPSHOT_KEY_PREFIX = "cookielens_snapshot::";
 
@@ -45,7 +45,7 @@ export function serializeCookieForSnapshot(cookie) {
     typeof cookie?.expirationDate === "number" &&
     Number.isFinite(cookie.expirationDate);
 
-  return {
+  const entry = {
     name: String(cookie?.name ?? ""),
     value: String(cookie?.value ?? ""),
     domain: String(cookie?.domain ?? ""),
@@ -58,6 +58,13 @@ export function serializeCookieForSnapshot(cookie) {
     session: Boolean(cookie?.session || !hasExp),
     storeId: String(cookie?.storeId ?? "0")
   };
+
+  const pk = normalizePartitionKey(cookie?.partitionKey);
+  if (pk) {
+    entry.partitionKey = pk;
+  }
+
+  return entry;
 }
 
 /**

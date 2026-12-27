@@ -4,7 +4,7 @@
  * (CookieLens session bundle, backup JSON, plain JSON array, Netscape cookies.txt,
  * or HTTP Cookie header string) to restore cookies and open the target webpage directly.
  */
-import { inspectTabUrl, normalizeCookieDomain, normalizeCookiePath } from "./utils.js";
+import { inspectTabUrl, normalizeCookieDomain, normalizeCookiePath, normalizePartitionKey } from "./utils.js";
 import { BACKUP_FORMAT, serializeCookieForBackup } from "./crypto.js";
 
 export const SESSION_BUNDLE_FORMAT = "cookielens-session";
@@ -66,6 +66,11 @@ function normalizeImportedCookie(item, fallbackHost = "") {
 
   if (!isSession && hasExp) {
     normalized.expirationDate = expCandidate;
+  }
+
+  const pk = normalizePartitionKey(item.partitionKey);
+  if (pk) {
+    normalized.partitionKey = pk;
   }
 
   return normalized;
