@@ -94,3 +94,67 @@ test("supports extensible custom rules and grouping", () => {
     other: 1
   });
 });
+
+test("Facebook and Instagram first-party cookies classify accurately instead of Tracking", () => {
+  for (const name of ["c_user", "xs", "datr", "sb", "i_user", "presence"]) {
+    assert.equal(
+      categorizeCookie({ name, domain: ".facebook.com", value: "v" }, { pageDomain: "www.facebook.com" }).category,
+      "session",
+      `Expected Facebook first-party cookie ${name} to be session`
+    );
+  }
+  assert.equal(
+    categorizeCookie({ name: "fr", domain: ".facebook.com", value: "v" }, { pageDomain: "www.facebook.com" }).category,
+    "tracking"
+  );
+  assert.equal(
+    categorizeCookie({ name: "wd", domain: ".facebook.com", value: "1440x900" }, { pageDomain: "www.facebook.com" }).category,
+    "preferences"
+  );
+  assert.equal(
+    categorizeCookie({ name: "unknown_fb", domain: ".facebook.com", value: "1" }, { pageDomain: "www.facebook.com" }).category,
+    "other"
+  );
+
+  for (const name of ["sessionid", "ds_user_id", "mid", "ig_did", "rur", "csrftoken", "datr"]) {
+    assert.equal(
+      categorizeCookie({ name, domain: ".instagram.com", value: "v" }, { pageDomain: "www.instagram.com" }).category,
+      "session",
+      `Expected Instagram first-party cookie ${name} to be session`
+    );
+  }
+});
+
+test("third-party social domain cookies classify as tracking on external websites", () => {
+  assert.equal(
+    categorizeCookie({ name: "c_custom", domain: ".facebook.com", value: "v" }, { pageDomain: "shop.example.com" }).category,
+    "tracking"
+  );
+  assert.equal(
+    categorizeCookie({ name: "tt_web", domain: ".tiktok.com", value: "v" }, { pageDomain: "news.example.com" }).category,
+    "tracking"
+  );
+});
+
+test("Google, YouTube, TikTok, X, GitHub, and Shopee auth cookies classify as session", () => {
+  const samples = [
+    { name: "SID", domain: ".google.com" },
+    { name: "__Secure-1PSID", domain: ".youtube.com" },
+    { name: "LOGIN_INFO", domain: ".youtube.com" },
+    { name: "sessionid_ss", domain: ".tiktok.com" },
+    { name: "sid_tt", domain: ".tiktok.com" },
+    { name: "auth_token", domain: ".x.com" },
+    { name: "ct0", domain: ".twitter.com" },
+    { name: "user_session", domain: "github.com" },
+    { name: "dotcom_user", domain: ".github.com" },
+    { name: "SPC_EC", domain: ".shopee.vn" }
+  ];
+
+  for (const sample of samples) {
+    assert.equal(
+      categorizeCookie({ ...sample, value: "val" }, { pageDomain: sample.domain.replace(/^\./, "") }).category,
+      "session",
+      `Expected session for ${sample.name} on ${sample.domain}`
+    );
+  }
+});
