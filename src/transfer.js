@@ -4,7 +4,13 @@
  * (CookieLens session bundle, backup JSON, plain JSON array, Netscape cookies.txt,
  * or HTTP Cookie header string) to restore cookies and open the target webpage directly.
  */
-import { inspectTabUrl, normalizeCookieDomain, normalizeCookiePath, normalizePartitionKey } from "./utils.js";
+import {
+  inspectTabUrl,
+  normalizeCookieDomain,
+  normalizeCookiePath,
+  normalizePartitionKey,
+  normalizeTargetUrlInput
+} from "./utils.js";
 import { BACKUP_FORMAT, serializeCookieForBackup } from "./crypto.js";
 
 export const SESSION_BUNDLE_FORMAT = "cookielens-session";
@@ -15,7 +21,8 @@ const HTTP_ONLY_PREFIX = "#HttpOnly_";
 
 function validateHttpUrl(candidate) {
   if (!candidate || typeof candidate !== "string") return "";
-  const info = inspectTabUrl(candidate.trim());
+  const normalized = normalizeTargetUrlInput(candidate);
+  const info = inspectTabUrl(normalized);
   return info.supported ? info.url.href : "";
 }
 
@@ -77,8 +84,8 @@ function normalizeImportedCookie(item, fallbackHost = "") {
 }
 
 /**
- * Formats cookies along with their target page URL into a single JSON session bundle
- * that can be pasted directly into CookieLens to restore and open that webpage.
+ * Formats cookies along with their target page URL into a compact 1-line JSON session
+ * bundle so single-line inputs and chat apps do not truncate or break the payload.
  *
  * @param {{ url: string, origin?: string, cookies: Array<object>, copiedAt?: string }} options
  * @returns {string}
@@ -94,7 +101,7 @@ export function formatCookiesAsSessionBundle({
     throw new Error("URL trang web không hợp lệ để tạo gói phiên CookieLens.");
   }
   const parsedUrl = new URL(safeUrl);
-  const safeOrigin = validateHttpUrl(origin) ? new URL(origin).origin : parsedUrl.origin;
+  const safeOrigin = validateHttpUrl(origin) ? new URL(validateHttpUrl(origin)).origin : parsedUrl.origin;
   const serialized = (cookies || []).map(serializeCookieForBackup);
 
   const bundle = {
@@ -107,7 +114,7 @@ export function formatCookiesAsSessionBundle({
     cookies: serialized
   };
 
-  return JSON.stringify(bundle, null, 2);
+  return JSON.stringify(bundle);
 }
 
 /**
@@ -270,6 +277,55 @@ function parseHeaderString(text, fallbackUrl) {
   };
 }
 
+function stripCodeFences(rawText) {
+  let text = String(rawText ?? "").trim();
+  const fencedMatch = text.match(/^```(?:[a-zA-Z0-9_-]+)?\s*\n([\s\S]*?)\n```$/);
+  if (fencedMatch) {
+    return fencedMatch[1].trim();
+  }
+  if (text.startsWith("`") && text.endsWith("`") && text.length >= 2) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+function extractLeadingUrlLine(text) {
+  const match = text.match(/^([^\r\n]+)\r?\n([\s\S]+)$/);
+  if (!match) return null;
+  let firstLine = match[1].trim();
+  const rest = match[2].trim();
+  if (!firstLine || !rest) return null;
+  if (/^url\s*:\s*/i.test(firstLine)) {
+    firstLine = firstLine.replace(/^url\s*:\s*/i, "").trim();
+  }
+  const normalizedUrl = normalizeTargetUrlInput(firstLine);
+  if (firstLine.includes("=") && !firstLine.includes("://")) return null;
+  const info = inspectTabUrl(normalizedUrl);
+  if (!info.supported) return null;
+  return { url: info.url.href, rest };
+}
+
+/**
+ * Returns true if the text appears to be cookie data (not a plain webpage URL).
+ * Used by popup.js to auto-route accidental pastes into the cookie input box.
+ *
+ * @param {string} rawText
+ * @returns {boolean}
+ */
+export function looksLikeCookiePayload(rawText) {
+  const text = stripCodeFences(rawText);
+  if (!text) return false;
+  if (text.startsWith("{") || text.startsWith("[")) return true;
+  if (/^#\s*Netscape\s+HTTP\s+Cookie\s+File/im.test(text)) return true;
+  if (/^cookie\s*:/i.test(text)) return true;
+  if (looksLikeNetscape(text)) return true;
+  if (text.includes(";") && /[A-Za-z0-9_.-]+\s*=/.test(text) && !/^https?:\/\//i.test(text)) {
+    return true;
+  }
+  if (extractLeadingUrlLine(text)) return true;
+  return false;
+}
+
 /**
  * Automatically detects and parses pasted cookie data across 5 supported formats:
  *  1. CookieLens Session Bundle (JSON with url + cookies)
@@ -277,6 +333,7 @@ function parseHeaderString(text, fallbackUrl) {
  *  3. Plain JSON cookie array
  *  4. Netscape HTTP Cookie File (7-column TSV, supports #HttpOnly_)
  *  5. HTTP Cookie header string (e.g. `Cookie: a=1; b=2` or `a=1; b=2`)
+ * Also supports accidental code fences (```json ... ```) and combined `URL\n<cookies>` paste.
  *
  * @param {string} rawText
  * @param {string} [fallbackUrl=""]
@@ -289,12 +346,19 @@ function parseHeaderString(text, fallbackUrl) {
  * }}
  */
 export function parsePastedCookies(rawText, fallbackUrl = "") {
-  const text = String(rawText ?? "").trim();
+  let text = stripCodeFences(rawText);
   if (!text) {
     throw new Error("Vui lòng dán dữ liệu cookie vào ô bên trên.");
   }
 
-  const safeFallback = validateHttpUrl(fallbackUrl);
+  let effectiveFallback = validateHttpUrl(fallbackUrl);
+  const leading = extractLeadingUrlLine(text);
+  if (leading) {
+    effectiveFallback = leading.url;
+    text = stripCodeFences(leading.rest);
+  }
+
+  const safeFallback = effectiveFallback;
   const fallbackHost = safeFallback ? new URL(safeFallback).hostname : "";
 
   // Try JSON formats first

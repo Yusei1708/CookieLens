@@ -15,7 +15,10 @@ test("manifest.json follows Manifest V3 least-privilege and strict CSP", () => {
   const manifest = JSON.parse(readUtf8("manifest.json"));
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "cookies", "storage"]);
+  assert.deepEqual([...manifest.optional_permissions].sort(), ["clipboardRead"]);
   assert.deepEqual([...manifest.optional_host_permissions].sort(), ["http://*/*", "https://*/*"]);
+  assert.equal(manifest.background?.service_worker, "background.js");
+  assert.equal(manifest.background?.type, "module");
   assert.equal(manifest.host_permissions, undefined, "Must not declare host_permissions");
   assert.equal(JSON.stringify(manifest).includes("<all_urls>"), false, "Must not include <all_urls>");
   assert.match(manifest.content_security_policy.extension_pages, /script-src 'self'/);
@@ -34,13 +37,13 @@ test("all declared extension icons are valid PNG files with exact dimensions", (
   }
 });
 
-test("popup and source files contain zero XSS sinks, remote requests, or persistent cookie storage", () => {
+test("popup, background worker, and source files contain zero XSS sinks, remote requests, or persistent cookie storage", () => {
   const srcFiles = fs
     .readdirSync(path.join(ROOT, "src"))
     .filter((f) => f.endsWith(".js"))
     .map((f) => `src/${f}`);
 
-  const targets = ["popup.html", "popup.js", ...srcFiles];
+  const targets = ["popup.html", "popup.js", "background.js", ...srcFiles];
 
   const forbiddenPatterns = [
     { re: /\binnerHTML\b/, name: "innerHTML" },

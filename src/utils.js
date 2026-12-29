@@ -470,3 +470,62 @@ export function formatCookiesAsNetscape(cookies) {
   return lines.join("\n");
 }
 
+const EXPLICIT_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const BARE_DOMAIN_INPUT_PATTERN = /^[a-zA-Z0-9.-]+(:\d+)?(\/.*)?$/;
+const NEW_TAB_URLS = new Set([
+  "chrome://newtab",
+  "chrome://newtab/",
+  "edge://newtab",
+  "edge://newtab/",
+  "brave://newtab",
+  "brave://newtab/",
+  "about:newtab",
+  "about:blank"
+]);
+
+/**
+ * Normalizes user-entered target URLs by prepending https:// (or http:// for
+ * localhost / 127.0.0.1) to bare domains while leaving explicit schemes intact
+ * so inspectTabUrl() still rejects unsafe schemes (javascript:, chrome:, file:, ...).
+ *
+ * @param {string|undefined|null} rawInput
+ * @returns {string}
+ */
+export function normalizeTargetUrlInput(rawInput) {
+  const trimmed = String(rawInput ?? "").trim();
+  if (!trimmed) return "";
+
+  if (trimmed.includes("://") || EXPLICIT_SCHEME_PATTERN.test(trimmed)) {
+    // Allow host:port such as "localhost:3000/app" or "127.0.0.1:8080"
+    if (/^(localhost|127\.0\.0\.1):\d+(\/.*)?$/i.test(trimmed)) {
+      return `http://${trimmed}`;
+    }
+    return trimmed;
+  }
+
+  if (BARE_DOMAIN_INPUT_PATTERN.test(trimmed)) {
+    const hostPart = trimmed.split("/")[0].split(":")[0].toLowerCase();
+    if (hostPart === "localhost" || hostPart === "127.0.0.1") {
+      return `http://${trimmed}`;
+    }
+    if (hostPart.includes(".")) {
+      return `https://${trimmed}`;
+    }
+  }
+
+  return trimmed;
+}
+
+/**
+ * Returns true if the URL represents a browser New Tab / blank page.
+ *
+ * @param {string|undefined|null} rawUrl
+ * @returns {boolean}
+ */
+export function isNewTabUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return true;
+  const base = rawUrl.trim().toLowerCase().split("?")[0].split("#")[0];
+  return NEW_TAB_URLS.has(base);
+}
+
+

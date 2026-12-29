@@ -4,6 +4,7 @@ import {
   SESSION_BUNDLE_FORMAT,
   formatCookiesAsSessionBundle,
   inferTargetUrlFromCookies,
+  looksLikeCookiePayload,
   parsePastedCookies
 } from "../src/transfer.js";
 import { createBackupPayload, encryptBackup } from "../src/crypto.js";
@@ -173,4 +174,46 @@ test("session bundle preserves CHIPS partitionKey across copy and paste", () => 
     topLevelSite: "https://facebook.com",
     hasCrossSiteAncestor: false
   });
+});
+
+test("formatCookiesAsSessionBundle outputs compact 1-line JSON", () => {
+  const bundleText = formatCookiesAsSessionBundle({
+    url: "https://www.facebook.com/",
+    cookies: SAMPLE_COOKIES
+  });
+  assert.equal(bundleText.includes("\n"), false);
+  assert.equal(bundleText.includes("\r"), false);
+  const parsed = parsePastedCookies(bundleText);
+  assert.equal(parsed.targetUrl, "https://www.facebook.com/");
+  assert.equal(parsed.cookies.length, 2);
+});
+
+test("parsePastedCookies supports markdown code fences, combined URL+Header lines, and bare domain fallback", () => {
+  const fenced = "```json\n" + JSON.stringify(SAMPLE_COOKIES) + "\n```";
+  const parsedFenced = parsePastedCookies(fenced);
+  assert.equal(parsedFenced.format, "json");
+  assert.equal(parsedFenced.cookies.length, 2);
+
+  const combined = "https://www.facebook.com/\nc_user=10001; xs=abc%3Adef";
+  const parsedCombined = parsePastedCookies(combined);
+  assert.equal(parsedCombined.format, "header");
+  assert.equal(parsedCombined.targetUrl, "https://www.facebook.com/");
+  assert.equal(parsedCombined.cookies.length, 2);
+  assert.equal(parsedCombined.cookies[0].domain, "www.facebook.com");
+
+  const bareFallback = parsePastedCookies("a=1; b=2", "facebook.com");
+  assert.equal(bareFallback.targetUrl, "https://facebook.com/");
+  assert.equal(bareFallback.cookies[0].domain, "facebook.com");
+
+  const localFallback = parsePastedCookies("a=1; b=2", "localhost:3000/test");
+  assert.equal(localFallback.targetUrl, "http://localhost:3000/test");
+});
+
+test("looksLikeCookiePayload distinguishes cookie data from plain URLs", () => {
+  assert.equal(looksLikeCookiePayload("https://www.facebook.com/"), false);
+  assert.equal(looksLikeCookiePayload("facebook.com"), false);
+  assert.equal(looksLikeCookiePayload('{"format":"cookielens-session"}'), true);
+  assert.equal(looksLikeCookiePayload("Cookie: a=1; b=2"), true);
+  assert.equal(looksLikeCookiePayload("c_user=1; xs=2"), true);
+  assert.equal(looksLikeCookiePayload("https://www.facebook.com/\nc_user=1; xs=2"), true);
 });

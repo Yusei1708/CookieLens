@@ -64,6 +64,9 @@
           <button id="btn-paste-back" class="btn btn-ghost btn-sm" type="button">← Quay lại</button>
           <h2 class="section-title">Dán cookie &amp; Mở trang web</h2>
         </div>
+        <p id="paste-standalone-note" class="tiny-note hidden">
+          Tab mới không có cookie để đọc — dán cookie vào ô bên dưới để mở thẳng trang web.
+        </p>
         <div id="standalone-paste-host"></div>
       </section>
 
@@ -232,7 +235,7 @@
                 id="paste-cookie-input"
                 class="textarea-input"
                 rows="3"
-                placeholder="Dán gói phiên CookieLens (Cookie + URL), mảng JSON, Netscape cookies.txt hoặc Header (a=1; b=2)..."
+                placeholder="Nhấn Ctrl+V hoặc bấm 'Dán từ clipboard' để dán gói Phiên+URL, JSON, Netscape hoặc Header..."
                 spellcheck="false"
                 aria-label="Dán dữ liệu cookie"
               ></textarea>
@@ -241,8 +244,9 @@
                 <input
                   id="paste-target-url"
                   class="text-input"
-                  type="url"
-                  placeholder="https://example.com/..."
+                  type="text"
+                  inputmode="url"
+                  placeholder="https://facebook.com hoặc facebook.com"
                   autocomplete="off"
                   spellcheck="false"
                 >

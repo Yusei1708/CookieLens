@@ -8,10 +8,17 @@
     "activeTab",
     "storage"
   ],
+  "optional_permissions": [
+    "clipboardRead"
+  ],
   "optional_host_permissions": [
     "http://*/*",
     "https://*/*"
   ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none';"
   },

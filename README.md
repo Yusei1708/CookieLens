@@ -24,9 +24,11 @@ Chrome extension (Manifest V3) giúp đọc, giải mã, sao chép, phân loại
 3. **Tự động giải mã giá trị (`src/decoder.js`):**
    - Chuyển đổi nhanh **Raw ↔ Decoded**, hỗ trợ chuỗi lồng nhau giới hạn độ sâu: URL-decode, Base64 / Base64URL (chuẩn UTF-8), tách header/payload JWT (không xác thực chữ ký), và định dạng đẹp JSON.
    - Nút sao chép nhanh tên, giá trị hoặc cặp `name=value` của từng cookie.
-4. **Sao chép cookie & Dán mở trang (`src/utils.js`, `src/transfer.js`):**
-   - **Chép phiên mở trang (Cookie + URL):** đóng gói cookie kèm đúng địa chỉ trang hiện tại (có sẵn ở nút **Phiên+URL** trong tab **Tổng quan** và đầu tab **Công cụ**), bảo toàn cả `partitionKey` (CHIPS).
-   - **Dán cookie & Mở trang web:** dán trực tiếp ngay trong tab **Công cụ** hoặc mở thẳng từ **Tab mới / trang bị hạn chế** qua nút **Dán cookie & Mở trang web**. Tự động nhận diện 5 định dạng (*Gói phiên CookieLens*, *Sao lưu JSON*, *Mảng JSON*, *Netscape cookies.txt* kể cả `#HttpOnly_`, và *HTTP Cookie Header*), có tùy chọn **Xóa cookie cũ của trang đích trước khi nạp** để tránh xung đột phiên trên Facebook/Instagram.
+4. **Sao chép cookie & Dán mở trang (`src/utils.js`, `src/transfer.js`, `background.js`):**
+   - **Chép phiên mở trang (Cookie + URL):** xuất chuỗi JSON gọn **1 dòng** kèm đúng địa chỉ trang hiện tại (nút **Phiên+URL** trong tab **Tổng quan** và đầu tab **Công cụ**), bảo toàn cả `partitionKey` (CHIPS) để dán vào ô 1 dòng hay ứng dụng chat không bị vỡ.
+   - **Dán cookie & Mở trang web:** khi mở **CookieLens** trên **Tab mới (`chrome://newtab`)**, popup sẽ mở thẳng giao diện dán để dùng ngay trong 1 bước. Hỗ trợ bấm **Dán từ clipboard** (xin quyền tùy chọn `clipboardRead` khi nhấn), nhấn `Ctrl+V` trực tiếp trong giao diện dán, hoặc tự động chuyển dữ liệu cookie nếu lỡ dán nhầm vào ô URL.
+   - Tự động nhận diện 5 định dạng (*Gói phiên CookieLens*, *Sao lưu JSON*, *Mảng JSON*, *Netscape cookies.txt* kể cả `#HttpOnly_`, và *HTTP Cookie Header*), cả dạng **URL + cookie trên 2 dòng** và chuỗi có dính khung ```` ```json ... ``` ````. Hỗ trợ gõ domain ngắn (ví dụ `facebook.com` → `https://facebook.com/`).
+   - **Bàn giao an toàn qua `background.js`:** khi Chrome hiện hộp thoại xin quyền domain đích và tự đóng popup, service worker sẽ hoàn tất việc nạp cookie và mở thẳng trang đích từ `chrome.storage.session` (TTL 2 phút, tự xóa ngay trước khi chạy).
    - **Chép nhanh 1 chạm** `name=value` ngay trên đầu mỗi thẻ cookie trong tab **Tổng quan**, kèm 3 định dạng **Header string** (`a=1; b=2`), **JSON**, và **Netscape** (`cookies.txt`).
    - *Lưu ý: Chỉ dùng để kiểm thử cục bộ hoặc chuyển phiên đăng nhập của chính bạn.*
 5. **Cookie Diff — So sánh trước/sau (`src/diff.js`):**
@@ -42,12 +44,14 @@ Chrome extension (Manifest V3) giúp đọc, giải mã, sao chép, phân loại
 ```text
 CookieLens/
 ├── manifest.json              # Manifest V3, quyền tối thiểu, CSP nghiêm ngặt
-├── popup.html                 # Khung popup 440×560px (3 tab + modal xác nhận)
+├── background.js              # Service worker bàn giao nạp cookie & mở tab sau khi cấp quyền
+├── popup.html                 # Khung popup 440×560px (3 tab + modal xác nhận + editor)
 ├── popup.css                  # Tự động dark/light theo prefers-color-scheme
 ├── popup.js                   # Điều phối quyền, tab, render DOM an toàn
 ├── src/
-│   ├── utils.js               # Kiểm tra URL hạn chế, buildOriginPattern, buildCookieUrl
-│   ├── categorizer.js         # Bộ rule phân loại cookie 4 nhóm
+│   ├── utils.js               # Kiểm tra URL hạn chế, wildcard domain, chuẩn hóa URL & formatter
+│   ├── transfer.js            # Đóng gói phiên 1 dòng & nhận diện 5 định dạng cookie khi dán
+│   ├── categorizer.js         # Bộ rule phân loại cookie 4 nhóm (first-party / third-party)
 │   ├── security.js            # Kiểm tra cờ bảo mật & chấm điểm 0–100
 │   ├── decoder.js             # Giải mã URL, Base64/Base64URL UTF-8, JWT, JSON
 │   ├── diff.js                # Snapshot tạm trong chrome.storage.session & so sánh

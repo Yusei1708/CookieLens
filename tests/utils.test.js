@@ -15,7 +15,9 @@ import {
   getCookieSiteOriginPatterns,
   getRegistrableDomain,
   inspectTabUrl,
-  normalizePartitionKey
+  isNewTabUrl,
+  normalizePartitionKey,
+  normalizeTargetUrlInput
 } from "../src/utils.js";
 
 test("inspectTabUrl supports valid http and https pages and strips port from originPattern", () => {
@@ -233,5 +235,26 @@ test("getCookieKey distinguishes CHIPS partitioned cookies from unpartitioned co
   assert.notEqual(part1, part2);
   assert.equal(normalizePartitionKey(null), undefined);
   assert.equal(normalizePartitionKey({}), undefined);
+});
+
+test("normalizeTargetUrlInput handles bare domains and preserves unsafe schemes for rejection", () => {
+  assert.equal(normalizeTargetUrlInput("facebook.com"), "https://facebook.com");
+  assert.equal(normalizeTargetUrlInput("www.instagram.com/explore"), "https://www.instagram.com/explore");
+  assert.equal(normalizeTargetUrlInput("localhost:3000/app"), "http://localhost:3000/app");
+  assert.equal(normalizeTargetUrlInput("127.0.0.1:8080"), "http://127.0.0.1:8080");
+  assert.equal(normalizeTargetUrlInput("https://example.com"), "https://example.com");
+  assert.equal(normalizeTargetUrlInput("javascript:alert(1)"), "javascript:alert(1)");
+  assert.equal(normalizeTargetUrlInput("chrome://settings"), "chrome://settings");
+  assert.equal(normalizeTargetUrlInput("   "), "");
+});
+
+test("isNewTabUrl detects browser New Tab and blank pages accurately", () => {
+  assert.equal(isNewTabUrl("chrome://newtab/"), true);
+  assert.equal(isNewTabUrl("chrome://newtab"), true);
+  assert.equal(isNewTabUrl("edge://newtab/"), true);
+  assert.equal(isNewTabUrl("about:blank"), true);
+  assert.equal(isNewTabUrl(""), true);
+  assert.equal(isNewTabUrl("chrome://extensions/"), false);
+  assert.equal(isNewTabUrl("https://www.facebook.com/"), false);
 });
 
